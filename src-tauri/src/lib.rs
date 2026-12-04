@@ -18,6 +18,7 @@ mod reads;
 mod resumable;
 mod search;
 mod share;
+mod tray;
 mod wordgraph;
 mod words;
 
@@ -725,7 +726,17 @@ fn export_all_marks(lib: State<Library>, dir: String) -> Res<usize> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    // a second start (the desktop shortcut while it sits in the tray) opens this one's window instead;
+    // test runs with their own library (KATANA_DATA_DIR) run beside his real one
+    if std::env::var("KATANA_DATA_DIR").is_err() {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| tray::show_main(app)));
+    }
+    builder
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec![tray::HIDDEN_ARG]),
+        ))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_decorum::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -769,30 +780,17 @@ pub fn run() {
             peer::start_if_on(&handle);
             dict::start(&handle);
 
-            if let Some(win) = app.get_webview_window("main") {
-                // KATANA_QUIET=1: for test runs, the window opens off-screen, out of the taskbar and never takes focus
-                if std::env::var("KATANA_QUIET").is_ok() {
-                    let _ = win.set_position(tauri::PhysicalPosition::new(-4000, -4000));
-                    let _ = win.set_skip_taskbar(true);
-                    let _ = win.set_focusable(false);
-                }
-                // Mica behind the title bar and the sidebar (Windows 11), unless switched off in Settings
-                let glass_on = db::get_setting(&db.0.lock().unwrap(), "app.glass").ok().flatten().as_deref() != Some("0");
-                if glass_on && glass(&win, true) {
-                    MICA.store(true, Ordering::Relaxed);
-                }
-                // The page shows the window once it has drawn (no white flash). If it never says so, show it anyway.
-                let w = win.clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_secs(4));
-                    if !w.is_visible().unwrap_or(true) {
-                        let _ = w.show();
-                    }
-                });
+            tray::start(&handle)?;
+            // started with Windows: the tray only, the window is made when he opens it
+            if !tray::started_hidden() {
+                open_main(&handle)?;
             }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            tray::app_background,
+            tray::app_set_tray,
+            tray::app_set_autostart,
             peer::peer_status,
             peer::peer_set_enabled,
             peer::peer_pair_open,
@@ -923,8 +921,50 @@ pub fn run() {
             lists::list_add,
             lists::list_remove
         ])
-        .run(context())
-        .expect("error while running Katana Desk");
+        .build(context())
+        .expect("error while running Katana Desk")
+        .run(|app, event| {
+            // the last window closed: stay in the tray when he keeps it running there (Quit in the tray ends it)
+            if let tauri::RunEvent::ExitRequested { code: None, api, .. } = event {
+                if tray::keeps_running(app) {
+                    api.prevent_exit();
+                }
+            }
+        });
+}
+
+/// The main window (tauri.conf.json's "main", made here rather than at start so a start with Windows can skip it,
+/// and again from the tray after it was closed).
+pub(crate) fn open_main(app: &AppHandle) -> tauri::Result<()> {
+    let conf = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "main")
+        .cloned()
+        .ok_or_else(|| tauri::Error::WindowNotFound)?;
+    let win = tauri::WebviewWindowBuilder::from_config(app, &conf)?.build()?;
+    // KATANA_QUIET=1: for test runs, the window opens off-screen, out of the taskbar and never takes focus
+    if std::env::var("KATANA_QUIET").is_ok() {
+        let _ = win.set_position(tauri::PhysicalPosition::new(-4000, -4000));
+        let _ = win.set_skip_taskbar(true);
+        let _ = win.set_focusable(false);
+    }
+    // Mica behind the title bar and the sidebar (Windows 11), unless switched off in Settings
+    let glass_on = db::get_setting(&grimmory::conn_of(app), "app.glass").ok().flatten().as_deref() != Some("0");
+    if glass_on && glass(&win, true) {
+        MICA.store(true, Ordering::Relaxed);
+    }
+    // The page shows the window once it has drawn (no white flash). If it never says so, show it anyway.
+    let w = win.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        if !w.is_visible().unwrap_or(true) {
+            let _ = w.show();
+        }
+    });
+    Ok(())
 }
 
 /// The app's context. For update tests, KATANA_UPDATE_URL points the updater at another latest.json

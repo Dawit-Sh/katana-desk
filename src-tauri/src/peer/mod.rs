@@ -8,6 +8,7 @@
 pub mod api;
 pub mod books;
 pub mod files;
+pub mod library;
 pub mod net;
 pub mod pace;
 pub mod pair;
@@ -28,7 +29,8 @@ use tauri::{AppHandle, Emitter, Manager};
 
 pub const PORT: u16 = 47615;
 pub const SERVICE: &str = "_katana-desk._tcp.local.";
-pub const PROTOCOL: i64 = 1;
+/// 2: the whole library, covers, pages and `/changes` for a phone that reads from here (2026-12-05).
+pub const PROTOCOL: i64 = 2;
 
 struct Running {
     server: Arc<tiny_http::Server>,
@@ -180,10 +182,11 @@ fn start(app: &AppHandle) -> Result<(), String> {
     // with no mDNS, so Windows doesn't ask about its firewall
     let bind = std::env::var("KATANA_PEER_BIND").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "0.0.0.0".into());
     let everywhere = bind == "0.0.0.0";
-    let server = match tiny_http::Server::http((bind.as_str(), PORT)) {
+    let port = port();
+    let server = match tiny_http::Server::http((bind.as_str(), port)) {
         Ok(s) => Arc::new(s),
         Err(e) => {
-            let msg = format!("Port {PORT} is taken by another program ({e})");
+            let msg = format!("Port {port} is taken by another program ({e})");
             *st.error.lock().unwrap() = Some(msg.clone());
             return Err(msg);
         }
@@ -205,13 +208,18 @@ fn start(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// The sync port: 47615, or KATANA_PEER_PORT for a test copy running beside the real Desk
+pub fn port() -> u16 {
+    std::env::var("KATANA_PEER_PORT").ok().and_then(|s| s.trim().parse().ok()).unwrap_or(PORT)
+}
+
 fn advertise(app: &AppHandle) -> Result<(mdns_sd::ServiceDaemon, String), String> {
     let daemon = mdns_sd::ServiceDaemon::new().map_err(|e| e.to_string())?;
     let name = desk_name();
     let host: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' }).collect();
     let id = desk_id(app);
     let props = [("id", id.as_str()), ("v", "1")];
-    let info = mdns_sd::ServiceInfo::new(SERVICE, &name, &format!("{host}.local."), "", PORT, &props[..])
+    let info = mdns_sd::ServiceInfo::new(SERVICE, &name, &format!("{host}.local."), "", port(), &props[..])
         .map_err(|e| e.to_string())?
         .enable_addr_auto();
     let full = info.get_fullname().to_string();
@@ -263,7 +271,7 @@ fn status_of(app: &AppHandle) -> PeerStatus {
         enabled: enabled(app),
         running,
         error,
-        port: PORT,
+        port: port(),
         name: desk_name(),
         address: lan_address(app),
         code: code.as_ref().map(|c| c.0.clone()),

@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS list_books (
 );
 ";
 
-const SCHEMA_VERSION: i32 = 11;
+const SCHEMA_VERSION: i32 = 12;
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -271,6 +271,10 @@ impl Db {
         if version < 11 {
             // sync on this Wi-Fi: a phone's place per book and the paired devices, additive only
             conn.execute_batch(crate::peer::pair::SCHEMA_V11)?;
+        }
+        if version < 12 {
+            // the whole library for a phone: what changed since its last look, additive only
+            conn.execute_batch(&crate::peer::library::schema_v12())?;
         }
         // Local's reading dashboard: made on every start, so it needs no schema version
         conn.execute_batch(crate::dashboard::SCHEMA)?;

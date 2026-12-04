@@ -24,6 +24,7 @@
         "transparent": true,
         "shadow": true,
         "visible": false,
+        "create": false,
         "dragDropEnabled": true
       }
     ],
@@ -95,9 +96,9 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEE2QTAyOEI0OTBFOUZDRjcKUldUMy9PbVF0Q2lncHN1SUtuRW94aXI5SUVoRUp6VlpLOHhJeG1TM3VHTktJSzdUWnhzMStWTngK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEEyNUNFNUU0NDQ3ODBFNDQKUldSRURuaEU1T1Zjb245WHY1ZDI0ZjR3bUp5RnRTeUpSZU4yVUlaT0NWS0hJMTFsVVdPcGdpcysK",
       "endpoints": [
-        "https://github.com/Dawit-Sh/katana-desk/releases/latest/download/latest.json"
+        "https://github.com/lykaiosx/katana-desk/releases/latest/download/latest.json"
       ],
       "windows": {
         "installMode": "passive"

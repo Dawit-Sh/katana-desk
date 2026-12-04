@@ -6,7 +6,7 @@ import { check, type Update } from "@tauri-apps/plugin-updater";
 import { create } from "zustand";
 import { api } from "./api";
 
-export const RELEASES = "https://github.com/Dawit-Sh/katana-desk/releases";
+export const RELEASES = "https://github.com/lykaiosx/katana-desk/releases";
 
 /** How this copy was installed: "windows", "appimage" or "package" (a .deb or .rpm, updated by hand). */
 export type InstallKind = "windows" | "appimage" | "package";

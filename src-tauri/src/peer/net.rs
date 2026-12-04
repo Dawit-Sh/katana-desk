@@ -87,6 +87,36 @@ pub fn pick(ifaces: &[Iface], route: Option<Ipv4Addr>, phone: Option<Ipv4Addr>) 
         .or_else(|| route.filter(|r| home_like(*r)))
 }
 
+/// Tailscale's addresses are in 100.64.0.0/10 (carrier-grade NAT space, which home networks never use).
+pub fn tailscale_like(ip: Ipv4Addr) -> bool {
+    let o = ip.octets();
+    o[0] == 100 && (64..128).contains(&o[1])
+}
+
+/// Every address a phone can reach this PC on, for `/hello`: `home` (the home network's, the most likely
+/// first) and `tailscale` (the same PC from anywhere, when Tailscale runs here). A phone keeps them all
+/// and uses whichever answers.
+pub fn addresses() -> serde_json::Value {
+    let all = if_addrs::get_if_addrs().unwrap_or_default();
+    let mut home: Vec<String> = vec![];
+    if let Some(ip) = lan_address(None) {
+        home.push(ip.to_string());
+    }
+    for i in ifaces() {
+        if !sounds_virtual(&i.name) && !home.contains(&i.ip.to_string()) {
+            home.push(i.ip.to_string());
+        }
+    }
+    let tailscale: Vec<String> = all
+        .iter()
+        .filter_map(|i| match i.addr {
+            if_addrs::IfAddr::V4(ref v4) if tailscale_like(v4.ip) => Some(v4.ip.to_string()),
+            _ => None,
+        })
+        .collect();
+    serde_json::json!({ "home": home, "tailscale": tailscale })
+}
+
 /// The address to show now.
 pub fn lan_address(phone: Option<Ipv4Addr>) -> Option<Ipv4Addr> {
     pick(&ifaces(), route_ip(), phone)

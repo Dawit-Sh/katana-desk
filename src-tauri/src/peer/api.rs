@@ -21,6 +21,8 @@ const BODY_LIMIT: u64 = 4 << 20;
 pub enum Body {
     Json(Value),
     File(super::books::FileAnswer),
+    /// a picture made here (a cover, a page), with its tag for the phone's cache
+    Bytes { data: Vec<u8>, mime: String, tag: Option<String> },
 }
 
 pub struct Reply {
@@ -50,6 +52,18 @@ pub struct Ask<'a> {
     pub if_range: Option<&'a str>,
     /// The caller's own address, when it's another machine on the network
     pub from: Option<std::net::Ipv4Addr>,
+    /// What follows `?` in the address
+    pub query: &'a str,
+    pub if_none_match: Option<&'a str>,
+    /// `X-Katana-Stream: 1`: the phone reads a book from here (a chapter, a page): not a sync to show
+    pub stream: bool,
+}
+
+impl Ask<'_> {
+    /// A number from the query (`?since=12&after=3`).
+    fn num(&self, key: &str) -> Option<i64> {
+        self.query.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| *k == key).and_then(|(_, v)| v.parse().ok()))
+    }
 }
 
 fn header(req: &tiny_http::Request, name: &'static str) -> Option<String> {
@@ -58,9 +72,14 @@ fn header(req: &tiny_http::Request, name: &'static str) -> Option<String> {
 
 pub fn handle(app: &AppHandle, mut req: tiny_http::Request) {
     let method = req.method().as_str().to_ascii_uppercase();
+    // HEAD: a GET without its body (tiny_http leaves the body out), as a reader asks a file's size first
+    let method = if method == "HEAD" { "GET".to_string() } else { method };
     let url = req.url().to_string();
     let path = url.split('?').next().unwrap_or("").to_string();
     let (auth, range, if_range) = (header(&req, "Authorization"), header(&req, "Range"), header(&req, "If-Range"));
+    let query = url.split_once('?').map(|(_, q)| q.to_string()).unwrap_or_default();
+    let if_none_match = header(&req, "If-None-Match");
+    let stream = header(&req, "X-Katana-Stream").as_deref() == Some("1");
     let from = match req.remote_addr().map(|a| a.ip()) {
         Some(std::net::IpAddr::V4(ip)) if !ip.is_loopback() => Some(ip),
         _ => None,
@@ -75,17 +94,43 @@ pub fn handle(app: &AppHandle, mut req: tiny_http::Request) {
     }
     let mut body = String::new();
     let _ = req.as_reader().take(BODY_LIMIT).read_to_string(&mut body);
-    let ask = Ask { auth: auth.as_deref(), body: &body, range: range.as_deref(), if_range: if_range.as_deref(), from };
+    let ask = Ask {
+        auth: auth.as_deref(),
+        body: &body,
+        range: range.as_deref(),
+        if_range: if_range.as_deref(),
+        from,
+        query: &query,
+        if_none_match: if_none_match.as_deref(),
+        stream,
+    };
     let reply = route(app, &method, &path, &ask);
     let status = tiny_http::StatusCode(reply.status);
+    // Every answer's size is known, so it goes out with its Content-Length, never chunked (tiny_http chunks
+    // anything over 32 KB and then sends no length, not even to a HEAD, which a reader asks for a file's size)
+    let whole = usize::MAX;
     let _ = match reply.body {
         Some(Body::Json(v)) => {
             let json_type = tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"application/json; charset=utf-8"[..]).unwrap();
-            req.respond(tiny_http::Response::from_data(v.to_string().into_bytes()).with_header(json_type).with_status_code(status))
+            req.respond(
+                tiny_http::Response::from_data(v.to_string().into_bytes())
+                    .with_header(json_type)
+                    .with_status_code(status)
+                    .with_chunked_threshold(whole),
+            )
         }
         Some(Body::File(f)) => {
             let headers = f.headers.iter().filter_map(|(k, v)| tiny_http::Header::from_bytes(k.as_bytes(), v.as_bytes()).ok()).collect();
-            req.respond(tiny_http::Response::new(status, headers, f.reader, Some(f.len as usize), None))
+            req.respond(tiny_http::Response::new(status, headers, f.reader, Some(f.len as usize), None).with_chunked_threshold(whole))
+        }
+        Some(Body::Bytes { data, mime, tag }) => {
+            let mut res = tiny_http::Response::from_data(data).with_status_code(status).with_chunked_threshold(whole);
+            for (k, v) in [("Content-Type", Some(mime)), ("ETag", tag), ("Cache-Control", Some("private, max-age=31536000".to_string()))] {
+                if let Some(h) = v.and_then(|v| tiny_http::Header::from_bytes(k.as_bytes(), v.as_bytes()).ok()) {
+                    res.add_header(h);
+                }
+            }
+            req.respond(res)
         }
         None => req.respond(tiny_http::Response::from_data(Vec::new()).with_status_code(status)),
     };
@@ -115,7 +160,9 @@ fn route(app: &AppHandle, method: &str, path: &str, ask: &Ask) -> Reply {
         return sync_said(app, &device, &v);
     }
     let reply = route_paired(app, method, &segs, &v, ask, &device);
-    if (200..300).contains(&reply.status) {
+    // reading from here (the list, covers, pages, a chapter's bytes, waiting for changes) isn't a sync
+    let reading = ask.stream || matches!(segs.as_slice(), ["katana-sync", "v1", "library" | "changes"] | ["katana-sync", "v1", "books", ..]);
+    if (200..300).contains(&reply.status) && !reading {
         super::touched(app, &device, Kind::of(method, &segs));
     }
     reply
@@ -130,6 +177,21 @@ fn route_paired(app: &AppHandle, method: &str, segs: &[&str], v: &Value, ask: &A
         ("GET", ["katana-sync", "v1", "words"]) => super::words::list_json(&conn_of(app)).map_or_else(|e| fail(500, &e.to_string()), ok),
         ("POST", ["katana-sync", "v1", "words"]) => super::words::post(app, v).map_or_else(|e| fail(500, &e), ok),
         ("GET", ["katana-sync", "v1", "reading-sessions"]) => own_reading(app),
+        ("GET", ["katana-sync", "v1", "library"]) => library(app, ask),
+        ("GET", ["katana-sync", "v1", "changes"]) => ok(super::library::changes(
+            app,
+            ask.num("since").unwrap_or(0),
+            ask.num("wait").map_or(0, |w| w.max(0) as u64),
+        )),
+        ("GET", ["katana-sync", "v1", "books", id, "cover"]) => num(id).map_or_else(|| fail(404, "No such book"), |id| cover(app, id, ask)),
+        ("GET", ["katana-sync", "v1", "books", id, "pages"]) => num(id).map_or_else(
+            || fail(404, "No such book"),
+            |id| super::library::pages_json(app, id).map_or_else(|e| fail(404, &e), ok),
+        ),
+        ("GET", ["katana-sync", "v1", "books", id, "pages", n]) => match (num(id), n.parse::<usize>().ok()) {
+            (Some(id), Some(n)) => page(app, id, n, ask),
+            _ => fail(404, "No such page"),
+        },
         ("GET", ["api", "v1", "books", id, "content"]) => num(id).map_or_else(|| fail(404, "No such book"), |id| content(app, id, ask)),
         ("POST", ["api", "v1", "books", "progress"]) => progress(app, v, device),
         ("POST", ["api", "v1", "reading-sessions"]) => reading_session(app, v, device),
@@ -145,6 +207,57 @@ fn route_paired(app: &AppHandle, method: &str, segs: &[&str], v: &Value, ask: &A
         ("PUT", ["api", "v1", "bookmarks", id]) => num(id).map_or_else(|| fail(404, "No such bookmark"), |id| change_bookmark(app, id, v)),
         ("DELETE", ["api", "v1", "bookmarks", id]) => num(id).map_or_else(|| fail(404, "No such bookmark"), |id| remove_bookmark(app, id)),
         _ => fail(404, "Not found"),
+    }
+}
+
+/// `/katana-sync/v1/library?since=&after=&limit=`: the books on this PC, a page at a time.
+fn library(app: &AppHandle, ask: &Ask) -> Reply {
+    let (since, after) = (ask.num("since").unwrap_or(0).max(0), ask.num("after").unwrap_or(0).max(0));
+    let limit = ask.num("limit").map_or(super::library::PAGE_MAX, |n| n.max(1) as usize);
+    // the db lock must be let go before desk_id() takes it again (a guard in a match head lives to its end)
+    let page = super::library::library_json(&conn_of(app), since, after, limit);
+    match page {
+        Ok(mut v) => {
+            v["deskId"] = json!(desk_id(app));
+            ok(v)
+        }
+        Err(e) => fail(500, &e.to_string()),
+    }
+}
+
+/// A picture with its tag: 304 when the phone already has this one.
+fn picture(data: Vec<u8>, mime: String, tag: Option<String>, ask: &Ask) -> Reply {
+    if tag.is_some() && ask.if_none_match.map(str::trim) == tag.as_deref() {
+        return Reply { status: 304, body: None };
+    }
+    Reply { status: 200, body: Some(Body::Bytes { data, mime, tag }) }
+}
+
+/// `/katana-sync/v1/books/{id}/cover?w=`: the cover, as wide as the phone shows it.
+fn cover(app: &AppHandle, id: i64, ask: &Ask) -> Reply {
+    let w = ask.num("w").map_or(300, |w| w.clamp(1, 4096) as u32);
+    match super::library::cover(app, id, w) {
+        Ok((data, tag)) => picture(data, "image/jpeg".into(), Some(tag), ask),
+        Err((status, why)) => fail(status, why),
+    }
+}
+
+/// `/katana-sync/v1/books/{id}/pages/{n}?w=`: one page of a comic (its own picture) or a DjVu book
+/// (drawn at that width). Pages count from 0, as the reader's own `kpage://` does.
+fn page(app: &AppHandle, id: i64, n: usize, ask: &Ask) -> Reply {
+    let w = ask.num("w").map_or(1200, |w| w.clamp(100, 4096) as u32);
+    match crate::pages::page_picture(app, id, n, w, false) {
+        // a page never changes while its file doesn't: the file's size and time stand for it
+        Ok((data, mime)) => {
+            let stamp = conn_of(app)
+                .query_row("SELECT size, mtime FROM books WHERE id = ?1", [id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))
+                .optional()
+                .ok()
+                .flatten();
+            let tag = stamp.map(|(s, m)| format!("\"p{id}-{n}-{w}-{s}-{m}\""));
+            picture(data, mime, tag, ask)
+        }
+        Err(e) => fail(404, &e),
     }
 }
 
@@ -221,6 +334,10 @@ fn hello(app: &AppHandle) -> Reply {
         "version": env!("CARGO_PKG_VERSION"),
         // a code is showing on this PC's screen now
         "pairing": pairing,
+        // what this PC serves besides protocol 1's (a phone checks these, not the version number)
+        "features": ["library", "covers", "pages", "changes", "stream"],
+        // every address this PC answers on: the home network's, and Tailscale's for away from home
+        "addresses": super::net::addresses(),
     }))
 }
 

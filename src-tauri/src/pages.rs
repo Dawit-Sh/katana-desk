@@ -410,28 +410,45 @@ pub struct PageBook {
 /// Opens a DjVu book or a comic for the reader.
 #[tauri::command]
 pub async fn page_book(app: AppHandle, id: i64) -> Result<PageBook, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let (path, format) = book_path(&app, id)?;
-        if format == "djvu" {
-            let lane = djvu_doc(&path, id, 0)?;
-            let d = lane.lock().unwrap();
-            let sizes = (0..d.pages).map(|i| d.page_info(i).map_or([0, 0], |(w, h, _)| [w, h])).collect();
-            Ok(PageBook { kind: "djvu".into(), sizes, outline: d.outline() })
-        } else {
-            let c = comic(&app, id, &path)?;
-            // picture sizes are read from each picture's header (a few bytes), so two-page spreads can
-            // tell a wide page from a narrow one
-            let sizes = (0..c.len())
-                .map(|i| match &c {
-                    Comic::Dir { files } => image::image_dimensions(&files[i]).map_or([0, 0], |(w, h)| [w as i32, h as i32]),
-                    Comic::Zip { .. } => [0, 0],
-                })
-                .collect();
-            Ok(PageBook { kind: "comic".into(), sizes, outline: serde_json::json!([]) })
-        }
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || open_page_book(&app, id)).await.map_err(|e| e.to_string())?
+}
+
+/// A DjVu book's or a comic's pages and outline (the reader's `page_book`, and a phone reading it from here).
+pub fn open_page_book(app: &AppHandle, id: i64) -> Result<PageBook, String> {
+    let (path, format) = book_path(app, id)?;
+    if format == "djvu" {
+        let lane = djvu_doc(&path, id, 0)?;
+        let d = lane.lock().unwrap();
+        let sizes = (0..d.pages).map(|i| d.page_info(i).map_or([0, 0], |(w, h, _)| [w, h])).collect();
+        Ok(PageBook { kind: "djvu".into(), sizes, outline: d.outline() })
+    } else {
+        let c = comic(app, id, &path)?;
+        // picture sizes are read from each picture's header (a few bytes), so two-page spreads can
+        // tell a wide page from a narrow one
+        let sizes = (0..c.len())
+            .map(|i| match &c {
+                Comic::Dir { files } => image::image_dimensions(&files[i]).map_or([0, 0], |(w, h)| [w as i32, h as i32]),
+                Comic::Zip { .. } => [0, 0],
+            })
+            .collect();
+        Ok(PageBook { kind: "comic".into(), sizes, outline: serde_json::json!([]) })
+    }
+}
+
+/// One page as a picture: a DjVu page drawn at `width`, a comic page as its own picture, unchanged.
+/// `thumb`: the thumbnails' lane (so drawing small pages never waits on the page being read).
+pub fn page_picture(app: &AppHandle, id: i64, page: usize, width: u32, thumb: bool) -> Result<(Vec<u8>, String), String> {
+    let (path, format) = book_path(app, id)?;
+    if format == "djvu" {
+        let lane = djvu_doc(&path, id, thumb as u8)?;
+        let d = lane.lock().unwrap();
+        let (b, m) = d.render(page as i32, width, true)?;
+        Ok((b, m.to_string()))
+    } else {
+        let c = comic(app, id, &path)?;
+        let (b, name) = c.page(page).ok_or("No such page")?;
+        Ok((b, mime_of(&name).to_string()))
+    }
 }
 
 /// A DjVu page's hidden text (the OCR layer), or null.
@@ -592,20 +609,7 @@ pub fn handle(ctx: UriSchemeContext<'_, Wry>, req: Request<Vec<u8>>, responder: 
         let (Some(id), Some(page)) = (id, page) else {
             return responder.respond(respond(StatusCode::NOT_FOUND, vec![], "text/plain"));
         };
-        let out = (|| -> Result<(Vec<u8>, String), String> {
-            let (path, format) = book_path(&app, id)?;
-            if format == "djvu" {
-                let lane = djvu_doc(&path, id, thumb as u8)?;
-                let d = lane.lock().unwrap();
-                let (b, m) = d.render(page as i32, width, true)?;
-                Ok((b, m.to_string()))
-            } else {
-                let c = comic(&app, id, &path)?;
-                let (b, name) = c.page(page).ok_or("No such page")?;
-                Ok((b, mime_of(&name).to_string()))
-            }
-        })();
-        match out {
+        match page_picture(&app, id, page, width, thumb) {
             Ok((b, m)) => responder.respond(respond(StatusCode::OK, b, &m)),
             Err(e) => responder.respond(respond(StatusCode::INTERNAL_SERVER_ERROR, e.into_bytes(), "text/plain")),
         }
