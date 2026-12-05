@@ -344,6 +344,11 @@ fn comic(app: &AppHandle, id: i64, path: &Path) -> Result<Comic, String> {
     if let Some(c) = comics().lock().unwrap().get(&id) {
         return Ok(c.clone());
     }
+    // an unfinished download can still list a few pages (its ZIP directory came, its pictures didn't), or unpack to
+    // nothing without an error: it says so instead
+    if let Some(words) = crate::unreadable::unfinished(&path.to_string_lossy()) {
+        return Err(words);
+    }
     let c = if is_zip(path) {
         zip_pages(path)?
     } else {
@@ -413,9 +418,20 @@ pub async fn page_book(app: AppHandle, id: i64) -> Result<PageBook, String> {
     tauri::async_runtime::spawn_blocking(move || open_page_book(&app, id)).await.map_err(|e| e.to_string())?
 }
 
+/// What a book that won't open says: why its file can't be read when that's the reason (the drive isn't connected,
+/// it's an unfinished download...), else the reader's own words. A phone reading through this PC gets the same.
+fn file_words(path: &Path, err: String) -> String {
+    crate::unreadable::why_unreadable(&path.to_string_lossy()).unwrap_or(err)
+}
+
 /// A DjVu book's or a comic's pages and outline (the reader's `page_book`, and a phone reading it from here).
 pub fn open_page_book(app: &AppHandle, id: i64) -> Result<PageBook, String> {
     let (path, format) = book_path(app, id)?;
+    open_pages_of(app, id, &path, &format).map_err(|e| file_words(&path, e))
+}
+
+fn open_pages_of(app: &AppHandle, id: i64, path: &Path, format: &str) -> Result<PageBook, String> {
+    let path = path.to_path_buf();
     if format == "djvu" {
         let lane = djvu_doc(&path, id, 0)?;
         let d = lane.lock().unwrap();
@@ -439,6 +455,11 @@ pub fn open_page_book(app: &AppHandle, id: i64) -> Result<PageBook, String> {
 /// `thumb`: the thumbnails' lane (so drawing small pages never waits on the page being read).
 pub fn page_picture(app: &AppHandle, id: i64, page: usize, width: u32, thumb: bool) -> Result<(Vec<u8>, String), String> {
     let (path, format) = book_path(app, id)?;
+    picture_of(app, id, &path, &format, page, width, thumb).map_err(|e| file_words(&path, e))
+}
+
+fn picture_of(app: &AppHandle, id: i64, path: &Path, format: &str, page: usize, width: u32, thumb: bool) -> Result<(Vec<u8>, String), String> {
+    let path = path.to_path_buf();
     if format == "djvu" {
         let lane = djvu_doc(&path, id, thumb as u8)?;
         let d = lane.lock().unwrap();
@@ -633,6 +654,30 @@ mod tests {
         assert!(!is_page_name("__MACOSX/Issue 1/._001.jpg"));
         assert!(!is_page_name("Issue 1/._001.jpg"));
         assert!(!is_page_name("ComicInfo.xml"));
+    }
+
+    /// Run with KATANA_RAR5_TEST=<a RAR5 .cbr file>: unpacks it the way the reader does (Windows' tar.exe) into a
+    /// fixed folder in the temp folder (left there; nothing is deleted), then reads its first and last pages.
+    #[test]
+    fn a_real_rar5_comic_opens() {
+        let Ok(p) = std::env::var("KATANA_RAR5_TEST") else { return };
+        let path = Path::new(&p);
+        let mut sig = [0u8; 8];
+        std::fs::File::open(path).unwrap().read_exact(&mut sig).unwrap();
+        assert_eq!(&sig, b"Rar!\x1a\x07\x01\x00", "not a RAR5 file");
+        assert!(!is_zip(path));
+        let into = std::env::temp_dir().join("katana-rar5-test").join(path.file_stem().unwrap());
+        let t = std::time::Instant::now();
+        unpack_rar(path, &into).expect("unpacks");
+        let unpack_ms = t.elapsed().as_millis();
+        let c = Comic::Dir { files: dir_pages(&into) };
+        assert!(c.len() > 0);
+        for i in [0, c.len() - 1] {
+            let (bytes, name) = c.page(i).expect("page reads");
+            let (w, h) = image::load_from_memory(&bytes).map(|im| (im.width(), im.height())).expect("page decodes");
+            eprintln!("page {i}: {name} {w}x{h} {} bytes", bytes.len());
+        }
+        eprintln!("{} pages, unpacked in {unpack_ms} ms", c.len());
     }
 
     /// Run with KATANA_DJVU_TEST=<a .djvu file>: opens it, draws page 1, reads its text and outline.
