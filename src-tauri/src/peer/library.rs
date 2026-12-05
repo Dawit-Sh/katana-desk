@@ -32,15 +32,7 @@ pub fn schema_v12() -> String {
             UPDATE books SET catalog_at = {NOW_MS} WHERE id = NEW.id;
             DELETE FROM catalog_gone WHERE id = NEW.id;
         END;
-        CREATE TRIGGER IF NOT EXISTS books_catalog_changed AFTER UPDATE OF
-            path, rel_dir, format, title, author, size, cover, missing, fraction, read_status, finished_at ON books
-        WHEN OLD.path IS NOT NEW.path OR OLD.rel_dir IS NOT NEW.rel_dir OR OLD.format IS NOT NEW.format
-            OR OLD.title IS NOT NEW.title OR OLD.author IS NOT NEW.author OR OLD.size IS NOT NEW.size
-            OR OLD.cover IS NOT NEW.cover OR OLD.missing IS NOT NEW.missing OR OLD.fraction IS NOT NEW.fraction
-            OR OLD.read_status IS NOT NEW.read_status OR OLD.finished_at IS NOT NEW.finished_at
-        BEGIN
-            UPDATE books SET catalog_at = {NOW_MS} WHERE id = NEW.id;
-        END;
+        {changed}
         CREATE TRIGGER IF NOT EXISTS books_catalog_gone AFTER DELETE ON books BEGIN
             INSERT OR REPLACE INTO catalog_gone (id, at) VALUES (OLD.id, {NOW_MS});
         END;
@@ -53,8 +45,37 @@ pub fn schema_v12() -> String {
         CREATE TRIGGER IF NOT EXISTS custom_cover_gone AFTER DELETE ON custom_covers WHEN OLD.key LIKE 'b:%' BEGIN
             UPDATE books SET catalog_at = {NOW_MS} WHERE id = CAST(substr(OLD.key, 3) AS INTEGER);
         END;
-        "
+        ",
+        changed = catalog_changed_trigger()
     )
+}
+
+/// The stamp for a book whose listing changed. A moved reading place is not one: `/changes` sends places
+/// as they move, so a page turned here doesn't make every phone ask for the list again.
+fn catalog_changed_trigger() -> String {
+    format!(
+        "CREATE TRIGGER IF NOT EXISTS books_catalog_changed AFTER UPDATE OF
+            path, rel_dir, format, title, author, size, cover, missing, read_status, finished_at ON books
+        WHEN OLD.path IS NOT NEW.path OR OLD.rel_dir IS NOT NEW.rel_dir OR OLD.format IS NOT NEW.format
+            OR OLD.title IS NOT NEW.title OR OLD.author IS NOT NEW.author OR OLD.size IS NOT NEW.size
+            OR OLD.cover IS NOT NEW.cover OR OLD.missing IS NOT NEW.missing
+            OR OLD.read_status IS NOT NEW.read_status OR OLD.finished_at IS NOT NEW.finished_at
+        BEGIN
+            UPDATE books SET catalog_at = {NOW_MS} WHERE id = NEW.id;
+        END;"
+    )
+}
+
+/// Version 13: a test library made with the first version 12 stamped a book on every page turn; its
+/// trigger is made again without that.
+pub fn schema_v13() -> String {
+    format!("DROP TRIGGER IF EXISTS books_catalog_changed;\n{}", catalog_changed_trigger())
+}
+
+/// A reading place as a percentage with two decimals (the stored fraction is a float: 0.4289 is 42.89, not
+/// 42.88999938964844).
+fn percent(fraction: Option<f64>) -> Option<f64> {
+    fraction.map(|f| (f.clamp(0.0, 1.0) * 10_000.0).round() / 100.0)
 }
 
 /// A page of the list holds at most this many books (about 300 bytes each).
@@ -105,7 +126,7 @@ pub fn library_json(conn: &Connection, since: i64, after: i64, limit: usize) -> 
             "cover": has_cover || custom_at.is_some(),
             // changes when the cover does, so a phone's saved copy is told apart from the new one
             "coverV": custom_at.unwrap_or(0),
-            "percentage": fraction.map(|f| (f.clamp(0.0, 1.0) * 100.0) as f32),
+            "percentage": percent(fraction),
             "readStatus": r.get::<_, Option<String>>(10)?,
             "finishedAt": r.get::<_, Option<i64>>(11)?,
             "lastReadAt": super::api::last_read(r.get(13)?, r.get(11)?).or(r.get::<_, Option<i64>>(12)?.filter(|_| fraction.unwrap_or(0.0) > 0.0)),
@@ -220,13 +241,11 @@ pub fn changes(app: &AppHandle, since: i64, wait_ms: u64) -> Value {
         let now = crate::db::now();
         let found = {
             let conn = conn_of(app);
-            look(&conn, since)
+            look(&conn, since, now)
         };
         match found {
-            Ok((library, places)) if library || !places.is_empty() || Instant::now() >= until => {
-                // A change stamped in this same millisecond after the look still counts next time
-                // (at worst one place comes twice, which the phone takes as no news).
-                return json!({ "cursor": now - 1, "library": library, "places": places });
+            Ok((library, places, cursor)) if library || !places.is_empty() || Instant::now() >= until => {
+                return json!({ "cursor": cursor, "library": library, "places": places });
             }
             Err(e) => return json!({ "cursor": since, "library": false, "places": [], "problem": e.to_string() }),
             _ => std::thread::sleep(LOOK_EVERY),
@@ -234,7 +253,13 @@ pub fn changes(app: &AppHandle, since: i64, wait_ms: u64) -> Value {
     }
 }
 
-fn look(conn: &Connection, since: i64) -> rusqlite::Result<(bool, Vec<Value>)> {
+/// The most places one answer of `/changes` holds; the rest come with the next look.
+const PLACES_MAX: usize = 50;
+
+/// What changed after `since`, and the `since` for the next look. A change stamped in this same millisecond
+/// after the look still counts next time (at worst one place comes twice, which the phone takes as no news).
+/// When more places moved than one answer holds, the next look starts at the last one sent, so none is skipped.
+fn look(conn: &Connection, since: i64, now: i64) -> rusqlite::Result<(bool, Vec<Value>, i64)> {
     let library: bool = conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM books WHERE catalog_at > ?1) OR EXISTS (SELECT 1 FROM catalog_gone WHERE at > ?1)",
         [since],
@@ -242,19 +267,28 @@ fn look(conn: &Connection, since: i64) -> rusqlite::Result<(bool, Vec<Value>)> {
     )?;
     let mut st = conn.prepare(
         "SELECT id, fraction, place_at, peer_synced_at IS NOT NULL AND peer_synced_at = place_at
-         FROM books WHERE place_at > ?1 ORDER BY place_at LIMIT 50",
+         FROM books WHERE place_at > ?1 ORDER BY place_at, id LIMIT ?2",
     )?;
-    let places = st
-        .query_map([since], |r| {
+    let mut places = st
+        .query_map(params![since, PLACES_MAX as i64 + 1], |r| {
             Ok(json!({
                 "bookId": r.get::<_, i64>(0)?,
-                "percentage": r.get::<_, Option<f64>>(1)?.map(|f| (f.clamp(0.0, 1.0) * 100.0) as f32),
+                "percentage": percent(r.get::<_, Option<f64>>(1)?),
                 "at": r.get::<_, i64>(2)?,
                 "fromDevice": r.get::<_, bool>(3)?,
             }))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok((library, places))
+    let cursor = if places.len() > PLACES_MAX {
+        places.truncate(PLACES_MAX);
+        let first = places[0]["at"].as_i64().unwrap_or(since);
+        let last = places[PLACES_MAX - 1]["at"].as_i64().unwrap_or(since);
+        // that millisecond again (its places that didn't fit come next), unless every one sent shares it
+        if last > first { last - 1 } else { last }
+    } else {
+        now - 1
+    };
+    Ok((library, places, cursor))
 }
 
 #[cfg(test)]
@@ -306,7 +340,10 @@ mod tests {
         // nothing a phone shows changed: no stamp
         conn.execute("UPDATE books SET title = 'A' WHERE id = ?1", [a]).unwrap();
         assert!(library_json(&conn, since, 0, 100).unwrap()["books"].as_array().unwrap().is_empty());
+        // a page turned is a place, not a change to the list
         conn.execute("UPDATE books SET fraction = 0.5 WHERE id = ?1", [b]).unwrap();
+        assert!(library_json(&conn, since, 0, 100).unwrap()["books"].as_array().unwrap().is_empty());
+        conn.execute("UPDATE books SET read_status = 'reading' WHERE id = ?1", [b]).unwrap();
         conn.execute("UPDATE books SET missing = 1 WHERE id = ?1", [a]).unwrap();
         let later = library_json(&conn, since, 0, 100).unwrap();
         let books = later["books"].as_array().unwrap();
@@ -322,12 +359,60 @@ mod tests {
         let conn = db();
         let a = add(&conn, "D:/a.epub", "A");
         let since = crate::db::now();
-        assert!(look(&conn, since).unwrap().1.is_empty());
+        assert!(look(&conn, since, since).unwrap().1.is_empty());
         std::thread::sleep(Duration::from_millis(5));
         conn.execute("UPDATE books SET place_at = ?2, fraction = 0.25 WHERE id = ?1", params![a, since + 10]).unwrap();
-        let (library, places) = look(&conn, since).unwrap();
-        assert!(library);
+        let (library, places, cursor) = look(&conn, since, since + 20).unwrap();
+        assert!(!library, "a moved place alone doesn't make the phone fetch the list");
         assert_eq!(places[0]["bookId"], a);
+        assert_eq!(places[0]["percentage"], 25.0);
         assert_eq!(places[0]["fromDevice"], false);
+        assert_eq!(cursor, since + 19);
+    }
+
+    #[test]
+    fn percentages_have_two_decimals() {
+        assert_eq!(percent(Some(0.4289)), Some(42.89));
+        assert_eq!(percent(Some(0.42889999)), Some(42.89));
+        assert_eq!(percent(Some(1.7)), Some(100.0));
+        assert_eq!(percent(None), None);
+    }
+
+    #[test]
+    fn many_moved_places_come_in_turns_without_a_gap() {
+        let conn = db();
+        let since = 1_000;
+        // 120 places: two per millisecond, so an answer's last millisecond is cut in half
+        for i in 0..120 {
+            let id = add(&conn, &format!("D:/p{i}.epub"), &format!("P{i}"));
+            conn.execute("UPDATE books SET place_at = ?2, fraction = 0.1 WHERE id = ?1", params![id, since + 1 + i / 2]).unwrap();
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        let mut at = since;
+        for _ in 0..10 {
+            let (_, places, cursor) = look(&conn, at, since + 1_000).unwrap();
+            assert!(places.len() <= PLACES_MAX);
+            for p in &places {
+                seen.insert(p["bookId"].as_i64().unwrap());
+            }
+            assert!(cursor > at || places.is_empty(), "every look moves on");
+            if places.len() < PLACES_MAX {
+                break;
+            }
+            at = cursor;
+        }
+        assert_eq!(seen.len(), 120, "no place skipped");
+    }
+
+    #[test]
+    fn many_places_in_one_millisecond_still_move_on() {
+        let conn = db();
+        for i in 0..60 {
+            let id = add(&conn, &format!("D:/s{i}.epub"), &format!("S{i}"));
+            conn.execute("UPDATE books SET place_at = 5000 WHERE id = ?1", [id]).unwrap();
+        }
+        let (_, places, cursor) = look(&conn, 10, 9_000).unwrap();
+        assert_eq!(places.len(), PLACES_MAX);
+        assert_eq!(cursor, 5000);
     }
 }

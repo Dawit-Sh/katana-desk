@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS list_books (
 );
 ";
 
-const SCHEMA_VERSION: i32 = 12;
+const SCHEMA_VERSION: i32 = 13;
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -275,6 +275,10 @@ impl Db {
         if version < 12 {
             // the whole library for a phone: what changed since its last look, additive only
             conn.execute_batch(&crate::peer::library::schema_v12())?;
+        }
+        if version < 13 {
+            // a moved reading place no longer stamps the book's listing (the first v12 test library did)
+            conn.execute_batch(&crate::peer::library::schema_v13())?;
         }
         // Local's reading dashboard: made on every start, so it needs no schema version
         conn.execute_batch(crate::dashboard::SCHEMA)?;
