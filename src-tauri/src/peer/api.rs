@@ -23,6 +23,10 @@ pub enum Body {
     File(super::books::FileAnswer),
     /// a picture made here (a cover, a page), with its tag for the phone's cache
     Bytes { data: Vec<u8>, mime: String, tag: Option<String> },
+    /// JSON with its tag (Home's figures): the phone sends the tag back and gets a 304 while nothing changed
+    Tagged { v: Value, tag: String },
+    /// 304: the phone's copy is still this one
+    NotModified(String),
 }
 
 pub struct Reply {
@@ -132,6 +136,22 @@ pub fn handle(app: &AppHandle, mut req: tiny_http::Request) {
             }
             req.respond(res)
         }
+        Some(Body::Tagged { v, tag }) => {
+            let mut res = tiny_http::Response::from_data(v.to_string().into_bytes()).with_status_code(status).with_chunked_threshold(whole);
+            for (k, v) in [("Content-Type", "application/json; charset=utf-8"), ("ETag", tag.as_str()), ("Cache-Control", "private, no-cache")] {
+                if let Ok(h) = tiny_http::Header::from_bytes(k.as_bytes(), v.as_bytes()) {
+                    res.add_header(h);
+                }
+            }
+            req.respond(res)
+        }
+        Some(Body::NotModified(tag)) => {
+            let mut res = tiny_http::Response::from_data(Vec::new()).with_status_code(status);
+            if let Ok(h) = tiny_http::Header::from_bytes(&b"ETag"[..], tag.as_bytes()) {
+                res.add_header(h);
+            }
+            req.respond(res)
+        }
         None => req.respond(tiny_http::Response::from_data(Vec::new()).with_status_code(status)),
     };
 }
@@ -148,24 +168,33 @@ fn route(app: &AppHandle, method: &str, path: &str, ask: &Ask) -> Reply {
         ("POST", ["katana-sync", "v1", "pair"]) => return pair_device(app, &v),
         _ => {}
     }
-    let token = ask
-        .auth
-        .map(str::trim)
-        .and_then(|a| a.strip_prefix("Bearer ").or_else(|| a.strip_prefix("bearer ")))
-        .map(str::trim)
-        .unwrap_or("");
-    let device = if token.is_empty() { None } else { pair::device_for(&conn_of(app), token, db::now()) };
+    let device = paired(&conn_of(app), ask.auth, db::now());
     let Some(device) = device else { return fail(401, "Not paired with this PC") };
     if let ("POST", ["katana-sync", "v1", "sync"]) = (method, segs.as_slice()) {
         return sync_said(app, &device, &v);
     }
     let reply = route_paired(app, method, &segs, &v, ask, &device);
-    // reading from here (the list, covers, pages, a chapter's bytes, waiting for changes) isn't a sync
-    let reading = ask.stream || matches!(segs.as_slice(), ["katana-sync", "v1", "library" | "changes"] | ["katana-sync", "v1", "books", ..]);
+    // reading from here (the list, covers, pages, a chapter's bytes, waiting for changes, Home's figures) isn't a sync
+    let reading = ask.stream
+        || matches!(segs.as_slice(), ["katana-sync", "v1", "library" | "changes" | "dashboard"] | ["katana-sync", "v1", "books", ..]);
     if (200..300).contains(&reply.status) && !reading {
         super::touched(app, &device, Kind::of(method, &segs));
     }
     reply
+}
+
+/// The paired device whose token an `Authorization: Bearer <token>` header carries (and notes that it was seen).
+pub fn paired(conn: &rusqlite::Connection, auth: Option<&str>, now: i64) -> Option<pair::Device> {
+    let token = auth
+        .map(str::trim)
+        .and_then(|a| a.strip_prefix("Bearer ").or_else(|| a.strip_prefix("bearer ")))
+        .map(str::trim)
+        .unwrap_or("");
+    if token.is_empty() {
+        None
+    } else {
+        pair::device_for(conn, token, now)
+    }
 }
 
 fn route_paired(app: &AppHandle, method: &str, segs: &[&str], v: &Value, ask: &Ask, device: &pair::Device) -> Reply {
@@ -178,6 +207,7 @@ fn route_paired(app: &AppHandle, method: &str, segs: &[&str], v: &Value, ask: &A
         ("POST", ["katana-sync", "v1", "words"]) => super::words::post(app, v).map_or_else(|e| fail(500, &e), ok),
         ("GET", ["katana-sync", "v1", "reading-sessions"]) => own_reading(app),
         ("GET", ["katana-sync", "v1", "library"]) => library(app, ask),
+        ("GET", ["katana-sync", "v1", "dashboard"]) => dashboard_reply(&conn_of(app), ask.if_none_match, db::now()),
         ("GET", ["katana-sync", "v1", "changes"]) => ok(super::library::changes(
             app,
             ask.num("since").unwrap_or(0),
@@ -223,6 +253,28 @@ fn library(app: &AppHandle, ask: &Ask) -> Reply {
         }
         Err(e) => fail(500, &e.to_string()),
     }
+}
+
+/// `/katana-sync/v1/dashboard`: Home's figures, the same answer as the Desk's own `home_dashboard`. Its tag
+/// is made from everything in it but `at` (the time it was made), so a phone that sends it back in
+/// `If-None-Match` gets a 304 while nothing it shows has changed.
+pub fn dashboard_reply(conn: &rusqlite::Connection, if_none_match: Option<&str>, now: i64) -> Reply {
+    let home = match crate::home::home_dashboard(conn, now) {
+        Ok(h) => h,
+        Err(e) => return fail(500, &e.to_string()),
+    };
+    let mut v = match serde_json::to_value(&home) {
+        Ok(v) => v,
+        Err(e) => return fail(500, &e.to_string()),
+    };
+    v["at"] = json!(0);
+    let digest = <sha2::Sha256 as sha2::Digest>::digest(v.to_string().as_bytes());
+    let tag = format!("\"d{}\"", digest[..12].iter().map(|b| format!("{b:02x}")).collect::<String>());
+    if if_none_match.map(str::trim) == Some(tag.as_str()) {
+        return Reply { status: 304, body: Some(Body::NotModified(tag)) };
+    }
+    v["at"] = json!(home.at);
+    Reply { status: 200, body: Some(Body::Tagged { v, tag }) }
 }
 
 /// A picture with its tag: 304 when the phone already has this one.
@@ -287,6 +339,10 @@ fn reading_session(app: &AppHandle, v: &Value, device: &pair::Device) -> Reply {
         let conn = conn_of(app);
         let logged = super::time::count_device_session(&conn, &device.device_id, known.then_some(s.book_id), s.start_at, s.end_at, s.seconds);
         let paced = if known { super::pace::take(&conn, &s, &device.device_id) } else { Ok(false) };
+        // where the book stood when the session ended, for Home's days with it
+        if let (true, Some(to)) = (known, s.to) {
+            let _ = crate::home::note_book_day(&conn, s.book_id, to, s.end_at.min(db::now()));
+        }
         (logged, paced)
     };
     match (logged, paced) {
@@ -335,7 +391,7 @@ fn hello(app: &AppHandle) -> Reply {
         // a code is showing on this PC's screen now
         "pairing": pairing,
         // what this PC serves besides protocol 1's (a phone checks these, not the version number)
-        "features": ["library", "covers", "pages", "changes", "stream"],
+        "features": ["library", "covers", "pages", "changes", "stream", "dashboard"],
         // every address this PC answers on: the home network's, and Tailscale's for away from home
         "addresses": super::net::addresses(),
     }))
@@ -690,6 +746,10 @@ pub fn take_place(app: &AppHandle, id: i64, p: &ServerPlace) {
          WHERE id = ?1",
         params![id, location, p.fraction, if paged(&format) { None } else { p.href.clone() }, now],
     );
+    if let Some(f) = p.fraction {
+        // where the book stands today, for Home's days with it
+        let _ = crate::home::note_book_day(&conn_of(app), id, f, now);
+    }
     if linked {
         sync::schedule_push(app, id);
     }
@@ -1113,6 +1173,54 @@ mod tests {
         crate::reads::set_local_status(&conn, 2, "READ").unwrap();
         let later: i64 = conn.query_row("SELECT finished_at FROM books WHERE id = 2", [], |r| r.get(0)).unwrap();
         assert!(later > 5);
+    }
+
+    fn temp_db() -> rusqlite::Connection {
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let dir = std::env::temp_dir().join(format!("katana-api-test-{}-{}-{n}", std::process::id(), crate::db::now()));
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::db::Db::open(&dir.join("katana.db")).unwrap().0.into_inner().unwrap()
+    }
+
+    #[test]
+    fn home_figures_need_a_paired_token() {
+        let conn = temp_db();
+        let token = pair::new_token();
+        pair::add_device(&conn, "dev-1", "Galaxy", &token, NOW).unwrap();
+        // no header, an empty one, another scheme, a wrong token: not paired (the route answers 401)
+        assert!(paired(&conn, None, NOW).is_none());
+        assert!(paired(&conn, Some("Bearer "), NOW).is_none());
+        assert!(paired(&conn, Some(&format!("Basic {token}")), NOW).is_none());
+        assert!(paired(&conn, Some(&format!("Bearer {}", pair::new_token())), NOW).is_none());
+        assert_eq!(paired(&conn, Some(&format!("Bearer {token}")), NOW).map(|d| d.name).as_deref(), Some("Galaxy"));
+        assert!(paired(&conn, Some(&format!("  bearer {token} ")), NOW).is_some());
+    }
+
+    #[test]
+    fn home_figures_go_out_tagged_and_unchanged_ones_get_a_304() {
+        let conn = temp_db();
+        conn.execute(
+            "INSERT INTO books (id, path, format, title, size, added_at, fraction, opened_at) VALUES (1, 'D:/a.cbz', 'cbz', 'A', 9, 1, 0.5, ?1)",
+            [NOW - 1000],
+        )
+        .unwrap();
+        let first = dashboard_reply(&conn, None, NOW);
+        assert_eq!(first.status, 200);
+        let Some(Body::Tagged { v, tag }) = first.body else { panic!("a tagged answer") };
+        assert_eq!(v["at"], NOW);
+        assert_eq!(v["continue"]["bookId"], 1);
+        assert_eq!(v["library"]["formats"][0], json!(["CBZ", 1, 9]));
+        assert!(tag.starts_with("\"d") && tag.ends_with('"'));
+        // made again a second later with nothing changed: the same tag (the time it was made doesn't count)
+        let again = dashboard_reply(&conn, Some(&tag), NOW + 1000);
+        assert_eq!(again.status, 304);
+        assert!(matches!(again.body, Some(Body::NotModified(ref t)) if *t == tag));
+        // a page turned: a new tag
+        conn.execute("UPDATE books SET fraction = 0.6 WHERE id = 1", []).unwrap();
+        let moved = dashboard_reply(&conn, Some(&tag), NOW + 2000);
+        assert_eq!(moved.status, 200);
+        assert!(matches!(moved.body, Some(Body::Tagged { tag: ref t, .. }) if *t != tag));
     }
 
     #[test]

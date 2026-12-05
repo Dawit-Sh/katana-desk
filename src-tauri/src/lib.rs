@@ -7,6 +7,7 @@ mod db;
 mod dict;
 mod grimmory;
 mod highlights;
+mod home;
 mod journal;
 mod library;
 mod lists;
@@ -106,6 +107,10 @@ fn save_progress(
         let conn = lib.db.0.lock().unwrap();
         let moved = db::save_progress(&conn, id, &location, fraction, chapter.as_deref(), href.as_deref(), turned.unwrap_or(true))
             .map_err(err)?;
+        // where the book stands at the end of today, for Home (never in the way of the place itself)
+        if let Err(e) = home::note_book_day(&conn, id, fraction, db::now()) {
+            eprintln!("katana: book {id}'s day wasn't kept for Home: {e}");
+        }
         let linked = db::book(&conn, id).map_err(err)?.and_then(|b| b.grimmory_id).is_some();
         (moved, linked)
     };
@@ -134,8 +139,26 @@ fn add_reading(lib: State<Library>, seconds: i64, book_id: Option<i64>, pages: O
     if let Some(b) = book_id {
         // the pace Local's dashboard tells the time left by
         dashboard::add_pace(&conn, b, seconds).map_err(err)?;
+        // this PC's sittings, for Home (never in the way of the reading time itself)
+        if let Err(e) = home::add_sitting(&conn, b, seconds, db::now()) {
+            eprintln!("katana: a sitting in book {b} wasn't kept for Home: {e}");
+        }
     }
     Ok(())
+}
+
+/// Home, the start page: reading time (this PC's and paired devices'), sittings, the books being read,
+/// the library's make-up. Made off the main thread; the same answer a paired phone gets from
+/// `/katana-sync/v1/dashboard`.
+#[tauri::command]
+async fn home_dashboard(app: AppHandle) -> Res<home::Home> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let lib = app.state::<Library>();
+        let conn = lib.db.0.lock().unwrap();
+        home::home_dashboard(&conn, db::now()).map_err(err)
+    })
+    .await
+    .map_err(err)?
 }
 
 /// What Local's reading dashboard needs beyond the library: last marks, time left, places from a paired
@@ -805,6 +828,7 @@ pub fn run() {
             save_progress,
             mark_opened,
             add_reading,
+            home_dashboard,
             local_dashboard,
             book_set_aside,
             reading_days,

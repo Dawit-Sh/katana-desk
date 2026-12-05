@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS list_books (
 );
 ";
 
-const SCHEMA_VERSION: i32 = 13;
+const SCHEMA_VERSION: i32 = 14;
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -279,6 +279,12 @@ impl Db {
         if version < 13 {
             // a moved reading place no longer stamps the book's listing (the first v12 test library did)
             conn.execute_batch(&crate::peer::library::schema_v13())?;
+        }
+        if version < 14 {
+            // Home: this PC's sittings and where each book stood at each day's end (a device's time already has
+            // its table, made here too so Home can read it before any device has synced), additive only
+            conn.execute_batch(crate::peer::time::SCHEMA)?;
+            conn.execute_batch(crate::home::SCHEMA_V14)?;
         }
         // Local's reading dashboard: made on every start, so it needs no schema version
         conn.execute_batch(crate::dashboard::SCHEMA)?;
