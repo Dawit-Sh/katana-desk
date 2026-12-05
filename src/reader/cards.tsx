@@ -1,8 +1,9 @@
 // The selection card (select words: colour dots, Note, Copy, Look up) and the highlight card (click a
-// highlight: its style and colour as pictures, its note, Copy, Delete). Both float over the page next
-// to the words, above them when there's room.
+// highlight: its style and colour as pictures, its kind, its note, its #tags, Copy, Delete). Both float over
+// the page next to the words, above them when there's room.
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { COLOURS, STYLES, hexOf, type Colour, type Highlight, type Style } from "./marks";
+import { tagsOf, type Kind } from "../lib/notes";
 
 /** Where a card points: the words' box in the reader's coordinates. */
 export type Anchor = { left: number; right: number; top: number; bottom: number };
@@ -150,6 +151,9 @@ export function HighlightCard({
   onCopy,
   onShare,
   onDelete,
+  kinds,
+  onKind,
+  onTags,
 }: {
   h: Highlight;
   anchor: Anchor;
@@ -159,6 +163,10 @@ export function HighlightCard({
   onLook: (color: Colour, style: Style) => void;
   onNote: (note: string | null) => void;
   onCopy: () => void;
+  /** round 3: the card's kind on the Notes page and its #tags */
+  kinds: Kind[];
+  onKind: (id: string) => void;
+  onTags: (tags: string[]) => void;
   /** Share as an image */
   onShare?: () => void;
   onDelete: () => void;
@@ -217,6 +225,7 @@ export function HighlightCard({
           />
         ))}
       </div>
+      <KindChips kinds={kinds} value={h.kind || "hl"} onPick={onKind} />
       {editing ? (
         <div className="note edit">
           <textarea
@@ -255,6 +264,7 @@ export function HighlightCard({
         </button>
       )}
       <div className="iconrow">
+        <TagField key={h.id} tags={h.tags ?? []} onTags={onTags} />
         <button type="button" className="pbtn" aria-label="Copy the words" title="Copy the words" onClick={onCopy}>
           <i className="ms">content_copy</i>
         </button>
@@ -267,6 +277,78 @@ export function HighlightCard({
           <i className="ms">delete</i>
         </button>
       </div>
+    </div>
+  );
+}
+
+/** The Notes page's kinds as chips, each its colour; the one picked is filled. */
+export function KindChips({ kinds, value, onPick }: { kinds: Kind[]; value: string; onPick: (id: string) => void }) {
+  return (
+    <div className="krow" role="radiogroup" aria-label="Kind">
+      {kinds.map((k) => (
+        <button
+          key={k.id}
+          type="button"
+          role="radio"
+          aria-checked={value === k.id}
+          className={`kchip ${value === k.id ? "on" : ""}`}
+          style={{ "--k": k.color } as CSSProperties}
+          title={`Keep it as ${/^[aeiou]/i.test(k.name) ? "an" : "a"} ${k.name}`}
+          onClick={() => value !== k.id && onPick(k.id)}
+        >
+          <i />
+          {k.name}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** #tags as chips with an x each, and a box to type more: Enter, a space or a comma ends one; Backspace in the
+ *  empty box takes the last one off. Lowercase, no #, no repeats (the Notes page's tags). */
+export function TagField({ tags, onTags }: { tags: string[]; onTags: (tags: string[]) => void }) {
+  const [draft, setDraft] = useState("");
+  const add = (text: string) => {
+    const more = tagsOf(text).filter((t) => !tags.includes(t));
+    setDraft("");
+    if (more.length) onTags([...tags, ...more]);
+  };
+  return (
+    <div className="htags" aria-label="Tags">
+      {tags.map((t) => (
+        <span key={t} className="htag">
+          <span>#{t}</span>
+          <button type="button" aria-label={`Take off #${t}`} title={`Take off #${t}`} onClick={() => onTags(tags.filter((x) => x !== t))}>
+            <i className="ms">close</i>
+          </button>
+        </span>
+      ))}
+      <input
+        value={draft}
+        placeholder={tags.length ? "#tag" : "Add a #tag"}
+        aria-label="Add a tag"
+        spellCheck={false}
+        onChange={(e) => {
+          const v = e.target.value;
+          // a space or a comma ends a tag
+          if (/[\s,]$/.test(v)) add(v);
+          else setDraft(v);
+        }}
+        onBlur={() => draft.trim() && add(draft)}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === "Enter") {
+            e.preventDefault();
+            add(draft);
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            setDraft("");
+            (e.target as HTMLInputElement).blur();
+          } else if (e.key === "Backspace" && !draft && tags.length) {
+            onTags(tags.slice(0, -1));
+          }
+        }}
+      />
     </div>
   );
 }

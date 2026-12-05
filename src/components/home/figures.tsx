@@ -2,7 +2,10 @@
 // what you kept this month, and Shelf's side rail. Board: kpis, bignums, gauge, split, bubbles, rail.
 import { useEffect, useRef, useState } from "react";
 import { GOALS } from "../../lib/heat";
-import { addDays, clock, hm, periodView, streakTicks } from "../../lib/home";
+import { addDays, chapterTag, clock, dayShort, goalPages, goalWeek, hm, mixBars, mixTip, periodView, sittingSplit, streakTicks } from "../../lib/home";
+import { kindOf } from "../../lib/notes";
+import { useStore } from "../../lib/store";
+import { useKindList } from "../notes/kinds";
 import { Card, CountUp, Dot, Go, Head, Ring, press } from "./parts";
 import { useHomeCtx } from "./ctx";
 
@@ -167,27 +170,73 @@ export function GoalPick({ cls = "kh-pill", label }: { cls?: string; label: stri
   );
 }
 
+// round 2 (board gauge()): the gauge keeps today; beside it the last seven days against the goal (a dashed line);
+// the glass row says what the gauge doesn't: what the minutes left mean, the goal streak, the average
 export function Gauge() {
-  const { h, goal } = useHomeCtx();
-  const read = Math.round(h.goal.todaySeconds / 60), p = Math.min(1, read / Math.max(1, goal)), r = 70, cx = 90, cy = 86;
+  const { h, goal, acts } = useHomeCtx();
+  const g = goalWeek(h, goal);
+  const p = Math.min(1, g.read / Math.max(1, goal)), r = 62, cx = 80, cy = 74;
   const pt = (a: number) => `${(cx + r * Math.cos(a)).toFixed(1)} ${(cy - r * Math.sin(a)).toFixed(1)}`;
-  const a1 = Math.PI * (1 - p);
+  const top = Math.max(goal, ...g.days.map((d) => d[1])) * 1.08;
+  const c = h.continue;
+  const pages = goalPages(c, g.left, g.pace);
   return (
     <Card className="kh-goal">
       <div className="kh-ch">
         <span className="kh-lab">Today's goal</span>
         <GoalPick label={`${goal} min a day`} />
       </div>
-      <svg viewBox="0 0 180 100" className="kh-gauge" role="img" aria-label={`${Math.round(p * 100)}% of today's goal`}>
-        <path d={`M${pt(Math.PI)} A${r} ${r} 0 0 1 ${pt(0)}`} stroke="rgba(255,255,255,.28)" strokeWidth="16" fill="none" strokeLinecap="round" />
-        {p > 0 && <path d={`M${pt(Math.PI)} A${r} ${r} 0 0 1 ${pt(p >= 1 ? 0 : a1)}`} stroke="#fff" strokeWidth="16" fill="none" strokeLinecap="round" />}
-        <text x="90" y="78" textAnchor="middle" className="kh-gt1">{Math.round(p * 100)}%</text>
-        <text x="90" y="95" textAnchor="middle" className="kh-gt2">{p >= 1 ? "goal met today" : "of today's goal"}</text>
-      </svg>
+      <div className="kh-gbody">
+        <div className="kh-gg">
+          <svg viewBox="0 0 160 92" role="img" aria-label={`${Math.round(p * 100)}% of today's goal`}>
+            <path d={`M${pt(Math.PI)} A${r} ${r} 0 0 1 ${pt(0)}`} stroke="rgba(255,255,255,.28)" strokeWidth="14" fill="none" strokeLinecap="round" />
+            {p > 0 && <path d={`M${pt(Math.PI)} A${r} ${r} 0 0 1 ${pt(p >= 1 ? 0 : Math.PI * (1 - p))}`} stroke="#fff" strokeWidth="14" fill="none" strokeLinecap="round" />}
+            <text x="80" y="64" textAnchor="middle" className="kh-gt1">{Math.round(p * 100)}%</text>
+            <text x="80" y="82" textAnchor="middle" className="kh-gt2">{`${g.read} of ${goal} min today`}</text>
+          </svg>
+        </div>
+        <div>
+          <div className="kh-gwh">
+            <span>Last 7 days</span>
+            <b>{g.met} of 7 met</b>
+          </div>
+          <div className="kh-gbars">
+            {g.days.map(([d, m], i) => {
+              const today = i === 6;
+              const tip = `${today ? "Today" : dayShort(d)} · ${m} m${m >= goal ? " · goal met" : ` · ${goal - m} m to the goal`}`;
+              return (
+                <button type="button" key={d} className={`kh-gbar${m >= goal ? " met" : ""}${today ? " today" : ""}`} data-tip={tip} aria-label={`${tip}: open in the Journal`} onClick={() => acts.day(d)}>
+                  <i style={{ height: `${((m / top) * 100).toFixed(1)}%` }} />
+                </button>
+              );
+            })}
+            <span className="kh-gline" style={{ bottom: `${((goal / top) * 100).toFixed(1)}%` }}>
+              <span>{goal} m</span>
+            </span>
+          </div>
+          <div className="kh-gx">
+            {g.days.map(([d], i) => (
+              <span key={d} className={i === 6 ? "now" : ""}>{i === 6 ? "Today" : dayShort(d).slice(0, 2)}</span>
+            ))}
+          </div>
+        </div>
+      </div>
       <div className="kh-glass">
-        <div><b>{read} m</b><span>Read today</span></div>
-        <div><b>{goal} m</b><span>Goal</span></div>
-        <div><b>{Math.max(0, goal - read)} m</b><span>Left</span></div>
+        <div>
+          <b>{g.left ? `${g.left} m` : "Met"}</b>
+          {(() => {
+            const t = g.left ? (pages && c ? `to go: about ${pages} ${plural(pages, "page")} of ${c.title}` : "to go today") : `+${g.read - goal} m over today`;
+            return <span className="kh-gl3" title={t}>{t}</span>;
+          })()}
+        </div>
+        <div>
+          <b>{g.streak} {plural(g.streak, "day")}</b>
+          <span>goal met in a row</span>
+        </div>
+        <div>
+          <b>{g.avg} m</b>
+          <span>a day, last 7 days</span>
+        </div>
       </div>
     </Card>
   );
@@ -199,6 +248,8 @@ export function Split() {
   const w = { pcSeconds: q.pc, deviceSeconds: q.dev, sittings: q.sittings, pages: q.pages, avgSittingSeconds: per === "week" ? h.week.avgSittingSeconds : q.sittings ? (q.pc + q.dev) / q.sittings : 0 };
   const tot = w.pcSeconds + w.deviceSeconds;
   const a = tot ? Math.round((w.pcSeconds / tot) * 100) : 100, b = 100 - a;
+  // the sittings as PC · phone, as the board's card has them (the week only: see sittingSplit)
+  const ss = hasPhone ? sittingSplit(h, per) : null;
   return (
     <Card>
       <div className="kh-ch">
@@ -222,8 +273,9 @@ export function Split() {
       ) : (
         <button type="button" className="kh-link" onClick={() => acts.settings("wifi")}>No phone yet: pair Katana on your phone in Settings › Sync on this Wi-Fi</button>
       )}
+      <Dmix />
       <div className="kh-small3">
-        <div><b>{w.sittings}</b><span>Sittings</span></div>
+        <div data-tip={ss ? `${ss[0]} on this PC · ${ss[1]} on ${phone}` : undefined}><b>{ss ? `${ss[0]} · ${ss[1]}` : w.sittings}</b><span>Sittings</span></div>
         <div><b>{w.sittings ? hm(w.avgSittingSeconds) : "–"}</b><span>Average sitting</span></div>
         <div><b>{w.pages.toLocaleString("en-US")}</b><span>Pages</span></div>
       </div>
@@ -231,38 +283,114 @@ export function Split() {
   );
 }
 
+/** round 3 (board dmix()): the PC and phone share of each day of the period (the year: its last 30 days). */
+function Dmix() {
+  const { h, per } = useHomeCtx();
+  const { bars, each } = mixBars(h, per);
+  if (!bars.length) return null;
+  return (
+    <>
+      <div className="kh-dmix" role="img" aria-label={`PC and phone share, ${each}`}>
+        {bars.map((b) =>
+          b.pc + b.dev ? (
+            <i key={b.full} data-tip={mixTip(b)}>
+              <b style={{ flex: b.dev, background: "var(--kh-ph)" }} />
+              <b style={{ flex: b.pc, background: "var(--kh-pc)" }} />
+            </i>
+          ) : (
+            <i key={b.full} className="z" data-tip={mixTip(b)} />
+          ),
+        )}
+      </div>
+      <div className="kh-dmixl">
+        <span>{bars[0].label}</span>
+        <span>PC and phone, {each}</span>
+        <span>{bars[bars.length - 1].label}</span>
+      </div>
+    </>
+  );
+}
+
+// round 3 (board bubbles()): sized from what was kept this month (words, passages, his own notes), and beside them
+// the latest three: his own words only, never a passage (the passage stays on the Notes page)
+const BUB: Record<string, string> = { Words: "#59dde6", Highlights: "#b79cff", Notes: "#ff8a6b" };
 export function Bubbles() {
   const { h, acts } = useHomeCtx();
-  const v: [string, number, string, () => void, string][] = [
-    ["Highlights", h.kept.highlights, "#b79cff", () => acts.go("bookmarks"), "highlights (Bookmarks)"],
-    ["Words", h.kept.words, "#59dde6", () => acts.go("words"), "words looked up (My words)"],
-    ["Notes", h.kept.notes, "#ff8a6b", () => acts.go("bookmarks"), "notes (Bookmarks)"],
-  ];
-  const mx = Math.max(1, ...v.map((x) => x[1]));
-  const sz = (n: number) => Math.round(42 + 74 * Math.sqrt(n / mx));
+  const kinds = useKindList();
+  const books = useStore((s) => s.books);
+  const goNotes = useStore((s) => s.goNotes);
+  const v: [string, number, () => void, string][] = (
+    [
+      ["Words", h.kept.words, () => acts.go("words"), "words looked up"],
+      ["Highlights", h.kept.highlights, () => goNotes(), "passages kept"],
+      ["Notes", h.kept.notes, () => goNotes(), "notes in your own words"],
+    ] as [string, number, () => void, string][]
+  ).sort((a, b) => b[1] - a[1]);
+  const mx = Math.max(1, v[0][1]);
+  // the board's size (96 at the most, by area); never so small that its number doesn't fit
+  const sz = (n: number) => Math.max(34, Math.round(96 * Math.sqrt(n / mx)));
   const [a, b, c] = v.map((x) => sz(x[1]));
-  const P = [[0, 150 - a - 12], [a * 0.82, 150 - b - 30], [a * 0.82 + b * 0.78, 150 - c - 4]];
+  const P = [[0, 150 - a - 32], [a * 0.82, 150 - b - 50], [a * 0.82 + b * 0.78, 150 - c - 24]];
   const none = v.every((x) => !x[1]);
+  const latest = h.kept.latest ?? [];
+  const titleOf = (id: number | null) => (id == null ? null : books.find((x) => x.id === id)?.title ?? null);
   return (
     <Card>
       <Head lab="What you kept · this month">
-        <Go to="My words" onClick={() => acts.go("words")} />
+        <Go to="Notes" onClick={() => goNotes()} />
       </Head>
-      <div className="kh-bub">
-        {v.map(([l, n, col, fn, what], i) => {
-          const d = [a, b, c][i];
-          return (
-            <button type="button" key={l} style={{ width: d, height: d, left: P[i][0], top: P[i][1], background: col, fontSize: d < 64 ? 15 : 20 }} onClick={fn} data-tip={`${n} ${what} this month`} aria-label={`${n} ${l}: open`}>
-              {n}
-            </button>
-          );
-        })}
-        {none && <span className="kh-bubnote">Highlights, notes and words you look up this month show here</span>}
+      <div className="kh-kept">
+        <div className="kh-bub">
+          {v.map(([l, n, fn, what], i) => {
+            const d = [a, b, c][i];
+            return (
+              <button type="button" key={l} style={{ width: d, height: d, left: P[i][0], top: P[i][1], background: BUB[l], fontSize: d < 64 ? 15 : 20 }} onClick={fn} data-tip={`${n} ${what} this month`} aria-label={`${n} ${what}: open`}>
+                {n}
+              </button>
+            );
+          })}
+          {none && <span className="kh-bubnote">Highlights, notes and words you look up this month show here</span>}
+        </div>
+        <div className="kh-klist">
+          <div className="kh-lab kh-lab11">Latest</div>
+          {latest.length ? (
+            latest.map((k) => {
+              const t = titleOf(k.bookId), ch = chapterTag(k.chapter);
+              if (k.type === "word") {
+                const sub = ["Word", ch, t].filter(Boolean).join(" · ");
+                return (
+                  <button type="button" key={`w${k.id}`} className="kh-krow" title={`${k.text} · ${sub}`} onClick={() => acts.web(k.bookId, k.id)}>
+                    <i style={{ background: BUB.Words }} />
+                    <span>
+                      <b>{k.text}</b>
+                      <small>{sub}</small>
+                    </span>
+                  </button>
+                );
+              }
+              const kd = kindOf(kinds, k.kind ?? "hl");
+              const sub = [kd.name, ch, t].filter(Boolean).join(" · ");
+              return (
+                <button type="button" key={`n${k.id}`} className="kh-krow" title={sub} onClick={() => goNotes({ focus: k.id })}>
+                  <i style={{ background: kd.color }} />
+                  <span>
+                    <b>{k.text || `A passage you kept${ch ? ` in ${ch}` : ""}`}</b>
+                    <small>{sub}</small>
+                  </span>
+                </button>
+              );
+            })
+          ) : (
+            <span className="kh-mute kh-knone">The notes and words you keep show here, newest first.</span>
+          )}
+        </div>
       </div>
       <div className="kh-legend" style={{ flexWrap: "wrap" }}>
-        <span><Dot c="#b79cff" /> Highlights</span>
-        <span><Dot c="#59dde6" /> Words looked up</span>
-        <span><Dot c="#ff8a6b" /> Notes</span>
+        {v.map(([l]) => (
+          <span key={l}>
+            <Dot c={BUB[l]} /> {l === "Words" ? "Words looked up" : l}
+          </span>
+        ))}
       </div>
     </Card>
   );

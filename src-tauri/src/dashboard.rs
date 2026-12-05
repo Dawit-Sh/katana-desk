@@ -157,7 +157,7 @@ pub fn dashboard(conn: &Connection) -> rusqlite::Result<Dashboard> {
         "SELECT b.id, b.fraction, COALESCE(p.seconds, 0), COALESCE(p.moved, 0), {}
          FROM books b LEFT JOIN book_pace p ON p.book_id = b.id
          WHERE COALESCE(b.missing, 0) = 0 AND b.fraction > 0.004 AND b.fraction < 0.995",
-        if peer_cols { "b.peer_synced_at IS NOT NULL AND b.place_at = b.peer_synced_at" } else { "0" }
+        if peer_cols { "COALESCE(b.peer_synced_at IS NOT NULL AND b.place_at = b.peer_synced_at, 0)" } else { "0" }
     );
     let mut st = conn.prepare(&sql)?;
     let rows: Vec<(i64, f64, i64, f64, bool)> = st

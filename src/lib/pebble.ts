@@ -99,8 +99,8 @@ export function pebbleCut(vs: number[], o: PebOpts = {}): Piece[] & { ang: { aA:
  * The shares as drawn: share^0.8, the smallest at least 11.5% before the gaps, so the big piece doesn't swallow
  * the rest and a 1% piece can be seen (the reference's own drawn proportions). The labels keep the real numbers.
  */
-export function easeShares(shares: number[]): number[] {
-  const e0 = shares.map((x) => Math.pow(Math.max(0, x), 0.8)), s0 = e0.reduce((a, b) => a + b, 0) || 1;
+export function easeShares(shares: number[], power = 0.8): number[] {
+  const e0 = shares.map((x) => Math.pow(Math.max(0, x), power)), s0 = e0.reduce((a, b) => a + b, 0) || 1;
   const e1 = e0.map((v) => Math.max(0.115, v / s0)), s1 = e1.reduce((a, b) => a + b, 0);
   return e1.map((v) => v / s1);
 }
@@ -187,11 +187,34 @@ export type PieKind = "pebble" | "pebble-plain" | "wedges";
  * or the areas leave the shares' order, the pebble again without the reference's nudges and the cap's own side;
  * if still not, plain rounded wedges from the centre with the same gap. One to three kinds = rounded wedges.
  */
-export function pebblePie(shares: number[]): { pieces: Piece[]; kind: PieKind; drawn: number[] } {
+export function pebblePie(shares: number[], mode: "space" | "books" = "space"): PebblePie {
+  // round 3 memory fix: the cut costs 5-14 ms and ~8 MB of short-lived arrays, and Home asked for it again on every
+  // visit; the same shares give the same pie, so the last few are kept (read-only: the chart only draws them)
+  const key = `${mode}|${shares.join(",")}`;
+  const hit = PIES.get(key);
+  if (hit) return hit;
+  const pie = cutPie(shares, mode);
+  if (PIES.size >= 8) PIES.delete(PIES.keys().next().value as string);
+  PIES.set(key, pie);
+  return pie;
+}
+export type PebblePie = { pieces: Piece[]; kind: PieKind; drawn: number[] };
+const PIES = new Map<string, PebblePie>();
+
+function cutPie(shares: number[], mode: "space" | "books"): PebblePie {
   const total = shares.reduce((a, b) => a + Math.max(0, b), 0);
   const real = total > 0 ? shares.map((s) => Math.max(0, s) / total) : shares.map(() => 1 / Math.max(1, shares.length));
-  const drawn = easeShares(real);
-  if (drawn.length === 4) {
+  const drawn = mode === "books" ? easeShares(real, 1) : easeShares(real);
+  if (drawn.length === 4 && mode === "books") {
+    // round 2, Books (board pebble(), pieMode "books"): the biggest piece is just over half, so the meeting point
+    // sits nearer the middle (jOff .25) and the cap follows the cut; the shares unbent (power 1)
+    try {
+      const a = pebbleGeom(drawn, { jOff: 0.25, capL: undefined, cal: [0, 0, 0] });
+      if (piecesOk(a, drawn)) return { pieces: a, kind: "pebble", drawn };
+    } catch {
+      /* the wedges below */
+    }
+  } else if (drawn.length === 4) {
     try {
       const a = pebbleGeom(drawn);
       if (piecesOk(a, drawn)) return { pieces: a, kind: "pebble", drawn };

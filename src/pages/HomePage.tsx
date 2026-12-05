@@ -4,12 +4,12 @@
 // changes, after a book closes, and when the window comes back after a minute or more.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { create } from "zustand";
 import { api } from "../lib/api";
 import { useStore } from "../lib/store";
 import { useBackClose } from "../lib/back";
 import { useGoal } from "../lib/heat";
-import { COLOURS, LAYOUTS, PERIOD_BUTTON, agoShort, fmtInt, greeting, hasPhone, isColour, isLayout, isPc, phoneName, type Colour, type HomeDash, type Layout, type Period } from "../lib/home";
+import { COLOURS, LAYOUTS, PERIOD_BUTTON, agoShort, fmtInt, greeting, hasPhone, isPc, phoneName, type Colour, type HomeDash, type Layout } from "../lib/home";
+import { useHomePrefs } from "../components/home/prefs";
 import { BookSheet } from "../components/BookSheet";
 import { BooksCtx, Ico, useTip } from "../components/home/parts";
 import { Ctx, type HomeActs, type HomeCtx } from "../components/home/ctx";
@@ -18,27 +18,15 @@ import { Almost, Band2, Hero, OnGo, Recent, Slim, Top5 } from "../components/hom
 import { Dots, Heat, Pebble, Pills, Sittings, Timeline } from "../components/home/charts";
 import { WwCard, WwPage, useWordBooks } from "../components/home/wordweb";
 import "../styles/home.css";
+import { byIdOf } from "../lib/format";
 
-// ---------- the layout, colour and period: kept between visits (layout and colour as settings) ----------
-type Prefs = { layout: Layout; colour: Colour; per: Period; set: (p: Partial<Pick<Prefs, "layout" | "colour" | "per">>) => void };
-export const useHomePrefs = create<Prefs>((set) => ({
-  layout: "overview",
-  colour: "lime",
-  per: "week",
-  set: (p) => {
-    set(p);
-    if (p.layout) api.setSetting("home.layout", p.layout).catch(() => {});
-    if (p.colour) api.setSetting("home.colour", p.colour).catch(() => {});
-  },
-}));
-Promise.all([api.getSetting("home.layout").catch(() => null), api.getSetting("home.colour").catch(() => null)]).then(([l, c]) =>
-  useHomePrefs.setState({ ...(isLayout(l) ? { layout: l } : {}), ...(isColour(c) ? { colour: c } : {}) }),
-);
+// ---------- the layout, colour and period: kept between visits (components/home/prefs.ts) ----------
+export { useHomePrefs };
 
 // ---------- the data: one answer kept between visits, reloaded when something moved ----------
 let cache: HomeDash | null = null;
 let cacheAt = 0;
-function useHome() {
+export function useHome() {
   const [h, setH] = useState<HomeDash | null>(cache);
   const [err, setErr] = useState<string | null>(null);
   const busy = useRef(false);
@@ -107,7 +95,7 @@ function Body({ layout, ww }: { layout: Layout; ww: (o: { w: number; h: number; 
         <Dots minH={250} />
         {ROW("repeat(3,minmax(0,1fr))", <Heat key="h" short sum aspect={1.12} />, <Top5 key="t" />, <Pills key="p" sum height={180} />)}
         {ROW("minmax(0,7fr) minmax(0,5fr)", <Timeline key="tl" />, <Pebble key="pb" />)}
-        {ROW("minmax(0,7fr) minmax(0,5fr)", <div key="w">{ww({ w: 560, h: 300, R: 108, cw: 42, chips: 4 })}</div>, STACK(<Bubbles key="b" />, <Split key="s" />))}
+        {ROW("minmax(0,7fr) minmax(0,5fr)", <div key="w">{ww({ w: 560, h: 420, R: 146, cw: 50, chips: 4 })}</div>, STACK(<Bubbles key="b" />, <Split key="s" />))}
       </>
     );
   return (
@@ -222,7 +210,7 @@ export function HomePage() {
   const goSettings = useStore((s) => s.goSettings);
   const goal = useGoal((g) => g.goal);
   const setGoal = useGoal((g) => g.setGoal);
-  const byId = useMemo(() => new Map(books.map((b) => [b.id, b])), [books]);
+  const byId = byIdOf(books); // round 3 memory fix: one map per library list, not one per visit
   const selected = sheetOpen && selectedId != null ? byId.get(selectedId) ?? null : null;
 
   // the word web: its page, the book in the middle, the word picked

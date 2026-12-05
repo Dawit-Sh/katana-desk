@@ -46,3 +46,23 @@ export const fmtAgo = (ms: number) => {
 };
 
 export const fmtMb = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1048576).toFixed(1)} MB`);
+
+/** how many books are on this PC, counted without a copy of the 25,000-book list (a store selector runs on every
+ * store change: round 3 memory fix) */
+export function localCount(books: readonly { source: string }[]): number {
+  let n = 0;
+  for (const b of books) if (b.source === "local") n++;
+  return n;
+}
+
+const BY_ID = new WeakMap<readonly { id: number }[], Map<number, unknown>>();
+/** The books (or any list with ids) by id, made once per list: Home, the Journal and Notes each made a new map of
+ *  the whole library on every visit (round 3 memory fix). Read-only. */
+export function byIdOf<T extends { id: number }>(list: readonly T[]): Map<number, T> {
+  let m = BY_ID.get(list) as Map<number, T> | undefined;
+  if (!m) {
+    m = new Map(list.map((x) => [x.id, x]));
+    BY_ID.set(list, m);
+  }
+  return m;
+}

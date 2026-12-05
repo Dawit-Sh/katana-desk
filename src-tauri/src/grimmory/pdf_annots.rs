@@ -290,9 +290,12 @@ fn parse_rects(s: Option<&str>) -> Vec<[f64; 4]> {
 /// Brings the `katana` rows in step with the PDF highlights here: new ones, changed looks, removals.
 fn refresh_katana(conn: &Connection, book_id: i64) {
     let hls: Vec<(highlights::Highlight, Option<String>)> = conn
-        .prepare(&format!("SELECT {}, rects FROM highlights WHERE book_id = ?1 AND deleted_at IS NULL", highlights::COLS))
+        .prepare(&format!(
+            "SELECT {}, rects FROM highlights WHERE book_id = ?1 AND deleted_at IS NULL AND sync_state <> 'own'",
+            highlights::COLS
+        ))
         .and_then(|mut st| {
-            let rows = st.query_map([book_id], |r| Ok((highlights::row(r)?, r.get::<_, Option<String>>(15)?)))?;
+            let rows = st.query_map([book_id], |r| Ok((highlights::row(r)?, r.get::<_, Option<String>>(highlights::NCOLS)?)))?;
             rows.collect()
         })
         .unwrap_or_default();
@@ -389,7 +392,7 @@ fn take(conn: &Connection, book_id: i64, aid: &str, s: &Value) {
         // our canonical copy, rebuilt from the highlight as it is now
         let item = conn
             .query_row(&format!("SELECT {}, rects FROM highlights WHERE uuid = ?1", highlights::COLS), [aid], |r| {
-                Ok((highlights::row(r)?, r.get::<_, Option<String>>(15)?))
+                Ok((highlights::row(r)?, r.get::<_, Option<String>>(highlights::NCOLS)?))
             })
             .ok()
             .and_then(|(h, rc)| katana_item(&h, &parse_rects(rc.as_deref())))
@@ -598,6 +601,10 @@ mod tests {
             updated_at: 0,
             remote_id: None,
             sync_state: "local".into(),
+            kind: "hl".into(),
+            tags: vec![],
+            review_at: None,
+            review_out: false,
         }
     }
 

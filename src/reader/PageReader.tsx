@@ -1,4 +1,4 @@
-// The page view: PDFs (PDF.js), DjVu (DjVuLibre) and comics (CBZ, CBR) as pages. Zoom, Fit width or
+// The page view: PDFs (PDF.js), DjVu (DjVuLibre) and comics (CBZ, CBR, CBT, CB7) as pages. Zoom, Fit width or
 // Fit page, Scroll / One page / Two pages (and right to left for comics), all drawn as pictures in the
 // top bar; a side panel with Pages (thumbnails, find hits per page), Contents and Marks; find with every
 // match marked and a counter; highlights, underlines and notes pinned on the page, in the same marks
@@ -7,11 +7,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
-import { api, grimmory, openFailure, type Book, type Offer } from "../lib/api";
+import { COMIC_FORMATS, api, grimmory, openFailure, type Book, type Offer } from "../lib/api";
 import { fmtWhen } from "../lib/format";
 import { CaptionButtons } from "../components/TitleBar";
 import { ContentsPanel, MarksPanel, Panel, type TocItem } from "./panels";
-import { COLOURS, PDF_HEX, exportMarkdown, hls, marks as marksApi, marksApi as marksSync, pdfAnnots, type Annot, type Bookmark, type Colour, type Highlight, type Style } from "./marks";
+import { COLOURS, PDF_HEX, exportMarkdown, hls, isOwnNote, ownNotesOf, marks as marksApi, marksApi as marksSync, pdfAnnots, type Annot, type Bookmark, type Colour, type Highlight, type Style } from "./marks";
+import { notes as notesApi } from "../lib/notes";
+import { useKindList } from "../components/notes/kinds";
 import { HighlightCard, SelectionCard, copyText, type Anchor } from "./cards";
 import { openShare } from "../components/ShareImage";
 import { logRevisit, type Mark } from "./marklist";
@@ -147,7 +149,7 @@ export function PageReader({ book, onClose, startAt }: { book: Book; onClose: ()
   const turns = useRef(0);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
-  const comic = book.format === "cbz" || book.format === "cbr";
+  const comic = COMIC_FORMATS.has(book.format);
 
   // side panel, bars, marks
   const [side, setSide] = useState<SideTab | null>(null);
@@ -162,6 +164,24 @@ export function PageReader({ book, onClose, startAt }: { book: Book; onClose: ()
   const [draw, setDraw] = useState<{ color: Colour; erase: boolean } | null>(null);
   const hlRef = useRef(hl);
   hlRef.current = hl;
+  // the Notes page's kinds, for the highlight card
+  const kinds = useKindList();
+  // his own notes in this book (no passage): rows in the marks panel, never drawn
+  const [ownNotes, setOwnNotes] = useState<Highlight[]>([]);
+  const loadOwn = useCallback(() => {
+    notesApi
+      .list({ bookId: book.id })
+      .then((l) => setOwnNotes(ownNotesOf(l)))
+      .catch(() => {});
+  }, [book.id]);
+  useEffect(() => {
+    loadOwn();
+    const un = listen("notes-changed", loadOwn);
+    return () => {
+      un.then((f) => f());
+    };
+  }, [loadOwn]);
+  const panelMarks = useMemo(() => (ownNotes.length ? [...hl, ...ownNotes] : hl), [hl, ownNotes]);
   const [hlV, setHlV] = useState(0);
   const [back, setBack] = useState<Back | null>(null);
   const backRef = useRef(back);
@@ -743,7 +763,8 @@ export function PageReader({ book, onClose, startAt }: { book: Book; onClose: ()
   const hlByPage = useMemo(() => {
     const m = new Map<number, Highlight[]>();
     for (const h of hl) {
-      const p = parsePlace(h.cfi);
+      // a note with no passage (his own idea at a page) has nothing on the page to draw
+      const p = isOwnNote(h) ? null : parsePlace(h.cfi);
       if (p) m.set(p.page, [...(m.get(p.page) ?? []), h]);
     }
     return m;
@@ -823,6 +844,8 @@ export function PageReader({ book, onClose, startAt }: { book: Book; onClose: ()
         pageLabel: labelOf(s.page),
         color,
         style,
+        // Note on the selection card: his words about the passage, kept as an Idea (he can pick another kind on the card)
+        ...(withNote ? { kind: "idea" } : {}),
       });
       clearSelection();
       hlRef.current = [...hlRef.current.filter((x) => x.id !== h.id), h];
@@ -850,11 +873,46 @@ export function PageReader({ book, onClose, startAt }: { book: Book; onClose: ()
       () => true,
       () => (showToast({ text: "That change couldn't be saved." }), false),
     );
+    // the first note on a plain highlight makes it an Idea, as the notes he had before kinds were sorted (saved
+    // before the marks reload that the change below sets off, so the reload brings the new kind)
+    if (saved && note && !h.note && (h.kind ?? "hl") === "hl") await setHlFields(h.id, { kind: "idea" });
     // Ctrl Z puts the look or the note back
     if (saved) highlightChanged(h, color, style, note);
   };
+  /** The card's kind or #tags (the Notes page's), saved at once; put back if it can't be saved. */
+  const setHlFields = async (id: number, p: { kind?: string; tags?: string[] }) => {
+    const was = hlRef.current.find((x) => x.id === id);
+    if (!was) return;
+    const put = (x: Highlight) => {
+      hlRef.current = hlRef.current.map((y) => (y.id === id ? x : y));
+      setHl(hlRef.current);
+    };
+    put({ ...was, ...p });
+    try {
+      await notesApi.update(id, p);
+    } catch {
+      const now = hlRef.current.find((x) => x.id === id);
+      if (now) put({ ...now, kind: was.kind, tags: was.tags });
+      showToast({ text: p.kind ? "That kind couldn't be saved." : "Those tags couldn't be saved." });
+    }
+  };
+  /** "A note here": his own words at the page he's on, with no passage (a card on the Notes page). */
+  const addNoteHere = async (text: string, kind: string, tags: string[]) => {
+    const p = pageRef.current;
+    const n = srcRef.current?.count ?? 0;
+    try {
+      await notesApi.add({ bookId: book.id, cfi: pagePlace(p), fraction: n ? p / n : null, chapter: chapterTitle(p), pageLabel: labelOf(p), note: text, kind, tags });
+      loadOwn();
+      showToast({ text: "Note kept" });
+      return true;
+    } catch (e) {
+      showToast({ text: typeof e === "string" ? e : "That note couldn't be saved." });
+      return false;
+    }
+  };
   const deleteHighlight = async (h: Highlight) => {
     setCard(null);
+    if (isOwnNote(h)) setOwnNotes((l) => l.filter((x) => x.id !== h.id));
     hlRef.current = hlRef.current.filter((x) => x.id !== h.id);
     setHl(hlRef.current);
     // the undo bar offers it back (Ctrl Z)
@@ -924,7 +982,9 @@ export function PageReader({ book, onClose, startAt }: { book: Book; onClose: ()
   };
   const goToMark = (m: Mark) => {
     logRevisit(m);
-    goToPlace(m.cfi);
+    // a note with no place on a page (from a phone) goes by how far through it was made
+    if (!parsePlace(m.cfi) && m.frac != null && srcRef.current?.count) jumpTo(Math.min(srcRef.current.count - 1, Math.floor(m.frac * srcRef.current.count)));
+    else goToPlace(m.cfi);
     if (!dock) setSide(null);
   };
   const removeAnyMark = (m: Mark) => (m.kind === "hl" ? deleteHighlight(m.h) : removeMark(m.b));
@@ -972,6 +1032,7 @@ export function PageReader({ book, onClose, startAt }: { book: Book; onClose: ()
     }
     marksSync.syncState(book.id).then((st) => setSyncLine(syncText(st, comic, book.format === "pdf"))).catch(() => {});
     if (book.format === "pdf") pdfAnnots.list(book.id).then(setAnnots).catch(() => {});
+    loadOwn();
     placeMissing();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [book.id]);
@@ -1460,7 +1521,7 @@ export function PageReader({ book, onClose, startAt }: { book: Book; onClose: ()
   const curToc = chapterOf(page)?.href ?? null;
   const pageText = count ? `p. ${labelOf(shownPages[0] ?? page)}${shownPages.length > 1 ? `–${labelOf(shownPages[shownPages.length - 1])}` : ""} / ${count}` : "";
   const zoomPct = Math.round(zoom * 100);
-  const hlCount = hl.length;
+  const hlCount = hl.filter((h) => !isOwnNote(h)).length;
 
   const fitBtn = (k: "width" | "page", name: string) => (
     <button type="button" className={`pic ${view.fit === k ? "on" : ""}`} title={name} aria-label={name} aria-pressed={view.fit === k} onClick={() => setView({ fit: k })}>
@@ -1797,7 +1858,7 @@ export function PageReader({ book, onClose, startAt }: { book: Book; onClose: ()
             )}
             {side === "marks" && (
               <MarksPanel
-                highlights={hl}
+                highlights={panelMarks}
                 bookmarks={marks}
                 here={here}
                 hereLabel={`p. ${labelOf(page)}`}
@@ -1820,6 +1881,7 @@ export function PageReader({ book, onClose, startAt }: { book: Book; onClose: ()
                 }}
                 onReview={() => setReview(true)}
                 onToast={(text) => showToast({ text })}
+                onNoteHere={addNoteHere}
               />
             )}
           </Panel>
@@ -1922,6 +1984,9 @@ export function PageReader({ book, onClose, startAt }: { book: Book; onClose: ()
                 openShare({ text: h.text, book });
               }}
               onDelete={() => deleteHighlight(h)}
+              kinds={kinds}
+              onKind={(k) => setHlFields(h.id, { kind: k })}
+              onTags={(t) => setHlFields(h.id, { tags: t })}
             />
           );
         })()}

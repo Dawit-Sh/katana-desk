@@ -1,7 +1,9 @@
 // The reader's panels: they float over the page, and a pin docks them beside it (the page moves over).
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Overlayer } from "foliate-js/overlayer.js";
-import type { Bookmark, Highlight } from "./marks";
+import { isOwnNote, type Bookmark, type Highlight } from "./marks";
+import { KindChips, TagField } from "./cards";
+import { useKindList } from "../components/notes/kinds";
 import { MarkRows, Tabs, allMarks, byPlace, inTab, matches, type Mark, type Tab } from "./marklist";
 import { WordRows, wordMatches } from "./wordlist";
 import { exportWords, isDue, type Word } from "../lib/words";
@@ -338,6 +340,7 @@ export function MarksPanel({
   onRemoveWord,
   onReview,
   onToast,
+  onNoteHere,
 }: {
   highlights: Highlight[];
   bookmarks: Bookmark[];
@@ -356,20 +359,23 @@ export function MarksPanel({
   onRemoveWord: (w: Word) => void;
   onReview: () => void;
   onToast: (text: string) => void;
+  /** round 3: "A note here", his own words at the place he's reading (no passage); answers whether it was kept */
+  onNoteHere?: (text: string, kind: string, tags: string[]) => Promise<boolean>;
 }) {
   const [q, setQ] = useState("");
   const [tab, setTab] = useState<Tab>("all");
+  const [writing, setWriting] = useState(false);
   const needle = q.trim().toLowerCase();
   const all = useMemo(() => allMarks(highlights, bookmarks), [highlights, bookmarks]);
   const counts = useMemo(
     () => ({
       all: all.length,
-      highlights: highlights.length,
+      highlights: highlights.filter((h) => !isOwnNote(h)).length,
       notes: all.filter((m) => inTab(m, "notes")).length,
       bookmarks: bookmarks.length,
       words: words.length,
     }),
-    [all, highlights.length, bookmarks.length, words.length],
+    [all, highlights, bookmarks.length, words.length],
   );
   const shown = all.filter((m) => inTab(m, tab) && matches(m, needle));
   const now = { cfi: hereCfi ?? "", frac: fraction };
@@ -454,6 +460,14 @@ export function MarksPanel({
           )}
         </div>
       )}
+      {onNoteHere && (tab === "all" || tab === "notes") &&
+        (writing ? (
+          <NoteHere where={hereLabel} onCancel={() => setWriting(false)} onSave={async (t, k, g) => (await onNoteHere(t, k, g)) && setWriting(false)} />
+        ) : (
+          <button type="button" className="nhere-go" onClick={() => setWriting(true)} title="Write your own note at the place you're reading, with no passage">
+            <i className="ms">edit_note</i>A note here<small>{hereLabel}</small>
+          </button>
+        ))}
       <MarkRows marks={shown} here={here} hereAt={hereAt} hereLabel={hereLabel} onGo={onGo} onRemove={onRemove} onSaveBookmark={onSaveBookmark} empty={empty} />
       <div className="pfoot">
         <button type="button" className="pill tone" onClick={onExport} disabled={!all.length} title="Save this book's highlights, notes and bookmarks as a Markdown file">
@@ -473,5 +487,54 @@ export function MarksPanel({
       </div>
       {syncLine && <div className="syncl">{syncLine}</div>}
     </>
+  );
+}
+
+/** "A note here": his own idea at the place he's reading, no passage. Kept as an Idea unless he picks another kind. */
+function NoteHere({ where, onCancel, onSave }: { where: string; onCancel: () => void; onSave: (text: string, kind: string, tags: string[]) => unknown }) {
+  const kinds = useKindList();
+  const [text, setText] = useState("");
+  const [kind, setKind] = useState("idea");
+  const [tags, setTags] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    if (!text.trim() || busy) return;
+    setBusy(true);
+    await onSave(text.trim(), kinds.some((k) => k.id === kind) ? kind : kinds[0]?.id ?? "idea", tags);
+    setBusy(false);
+  };
+  return (
+    <div className="nhere">
+      <textarea
+        value={text}
+        rows={3}
+        autoFocus
+        placeholder={`Your own note at ${where}`}
+        aria-label="Your note"
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === "Escape") {
+            e.preventDefault();
+            onCancel();
+          } else if (e.key === "Enter" && (e.ctrlKey || !e.shiftKey)) {
+            e.preventDefault();
+            save();
+          }
+        }}
+      />
+      <KindChips kinds={kinds} value={kind} onPick={setKind} />
+      <TagField tags={tags} onTags={setTags} />
+      <div className="nfoot">
+        <small>Enter saves</small>
+        <span className="grow" />
+        <button type="button" className="pill tone" onClick={onCancel}>
+          Cancel
+        </button>
+        <button type="button" className="pill fill" onClick={save} disabled={!text.trim() || busy}>
+          Save
+        </button>
+      </div>
+    </div>
   );
 }

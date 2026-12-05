@@ -2,7 +2,7 @@
 // notes, bookmarks and My words, in every format. ↑ ↓ move, Enter opens, Ctrl Enter (or Ctrl+click)
 // opens a book in a window of its own, Esc closes. Type > for commands.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { grimmory, m7, type Hit } from "../lib/api";
+import { COMIC_FORMATS, grimmory, m7, type Hit } from "../lib/api";
 import { learning } from "../lib/words";
 import { useStore, type Page } from "../lib/store";
 import { addBooks, addFolder } from "../pages/LocalPage";
@@ -45,7 +45,7 @@ function hitItem(h: Hit): Item {
     case "book":
       return {
         key: `b${h.id}`,
-        icon: h.format === "pdf" || h.format === "djvu" ? "picture_as_pdf" : h.format === "cbz" || h.format === "cbr" ? "photo_library" : "menu_book",
+        icon: h.format === "pdf" || h.format === "djvu" ? "picture_as_pdf" : COMIC_FORMATS.has(h.format ?? "") ? "photo_library" : "menu_book",
         title: h.title,
         sub: h.sub,
         right: "Open",
@@ -117,11 +117,13 @@ function commands(): Item[] {
     ["lists", "checklist", "Lists"],
     ["bookmarks", "bookmarks", "Bookmarks"],
     ["words", "dictionary", "My words"],
+    ["notes", "sticky_note_2", "Notes"],
     ["journal", "history", "Journal"],
     ["settings", "settings", "Settings"],
   ];
   const out: Item[] = pages.map(([p, icon, name]) => ({ key: `p${p}`, icon, title: `Go to ${name}`, run: () => goPage(p) }));
   out.push(
+    { key: "review", icon: "replay", title: "Review today's notes", run: () => { if (st.readingId != null && !st.bookWindow) st.closeReader(); st.goNotes({ review: true }); } },
     { key: "keys", icon: "keyboard", title: "Keyboard map", right: "?", run: () => st.setKeymap(true) },
     { key: "folder", icon: "create_new_folder", title: "Add a folder to Local", run: () => addFolder() },
     { key: "books", icon: "add", title: "Add books to Local", run: () => addBooks() },

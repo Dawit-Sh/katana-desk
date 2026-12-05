@@ -10,6 +10,8 @@ import path from "node:path";
 import base from "./vite.config.ts";
 
 const covers = process.env.KATANA_MOCK_COVERS ?? "";
+// one test EPUB that every mock .epub book opens (the reader on the mock), e.g. katana-test-r3/books/Sherlock renamed.zip
+const epub = process.env.KATANA_MOCK_EPUB ?? "";
 const buildOut = process.env.KATANA_MOCK_BUILD ?? "";
 
 const mock: Plugin = {
@@ -25,6 +27,12 @@ const mock: Plugin = {
     server.middlewares.use("/favicon.ico", (_req, res) => { res.statusCode = 204; res.end(); });
     server.middlewares.use("/__kmock/", (req, res) => {
       const name = decodeURIComponent((req.url ?? "").split("?")[0]).replace(/^\/+/, "");
+      if (/\.epub$/i.test(name)) {
+        if (!epub || !fs.existsSync(epub)) { res.statusCode = 404; res.end(); return; }
+        res.setHeader("Content-Type", "application/epub+zip");
+        fs.createReadStream(epub).pipe(res);
+        return;
+      }
       const file = path.resolve(covers, path.basename(name));
       if (!covers || !name.startsWith("covers/") || !fs.existsSync(file)) { res.statusCode = 404; res.end(); return; }
       res.setHeader("Content-Type", "image/jpeg");

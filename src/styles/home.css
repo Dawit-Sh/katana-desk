@@ -99,6 +99,16 @@
 .kh-row { display: grid; gap: 14px }
 .kh-stack { align-content: start }
 .kh-card { background: var(--kh-panel); border-radius: 16px; box-shadow: 0 0 0 1px var(--kh-line); padding: 16px; position: relative }
+/* review round 2: no empty band inside a card. A card a taller neighbour stretches grows its main visual instead:
+   the month pills, the heat cells, the timeline's rows, the top list's rows; .kh-spread spreads its sections */
+.kh-card.kh-fill { display: flex; flex-direction: column }
+.kh-fill.kh-spread { justify-content: space-between }
+.kh-fill > .kh-pills { flex: 1 1 auto; height: auto; min-height: var(--plh, 150px) }
+.kh-fill > .kh-tops.kh-grow { flex: 1 1 auto; justify-content: space-between }
+.kh-fill > .kh-heat2 { flex: 1 1 auto }
+.kh-fill > .kh-heat2 .kh-t { align-self: stretch }
+.kh-fill > .kh-tl { flex: 1 1 auto; align-content: space-between }
+.kh-pebl .kh-lst { flex: 1 1 auto; justify-content: space-evenly }
 .kh-ch { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; gap: 8px }
 .kh-lab { font: 500 12px var(--kh-mono); color: var(--kh-mute); letter-spacing: .03em; text-transform: uppercase }
 .kh-lab11 { font-size: 11px }
@@ -203,8 +213,8 @@
 .kh-pill:hover { background: rgba(255, 255, 255, .24) }
 .kh-pill:focus-visible { outline: 2px solid #fff; outline-offset: 2px }
 .kh-gauge { width: 100%; max-height: 150px; display: block }
-.kh-gt1 { font: 700 30px var(--kh-sans); fill: #fff }
-.kh-gt2 { font: 400 10px var(--kh-sans); fill: rgba(255, 255, 255, .8) }
+.kh-gt1 { font: 700 27px var(--kh-sans); fill: #fff }
+.kh-gt2 { font: 400 10px var(--kh-sans); fill: rgba(255, 255, 255, .85) }
 .kh-glass { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; background: rgba(255, 255, 255, .12); border: 1px solid rgba(255, 255, 255, .28); border-radius: 12px; padding: 10px 12px; margin-top: 6px }
 .kh-glass b { display: block; font: 600 17px var(--kh-mono) }
 .kh-glass span { font-size: 11.5px; opacity: .8 }
@@ -226,6 +236,7 @@
 .kh-two span { font-size: 13px }
 .kh-small3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; border-top: 1px solid var(--kh-line); margin-top: 12px; padding-top: 10px }
 .kh-small3 b { font: 600 15px var(--kh-mono); display: block }
+.kh-small3 b.kh-nw { white-space: nowrap } /* a figure never breaks inside ("22 h 59 m") */
 .kh-small3 span { font-size: 11.5px; color: var(--kh-mute) }
 .kh-hsum { row-gap: 10px; margin-top: 12px }
 
@@ -528,3 +539,44 @@
 .kh[data-col="mono"] { --kh-g1: #77777d; --kh-g2: #3a3a40; --kh-g3: #1b1b1e; --kh-lime: #f3f1ed; --kh-pink: #bdbab4; --kh-ph: #8d8a85; --kh-blue: #f3f1ed }
 :root[data-tone="light"] .kh[data-col="mono"] { --kh-lime: #111113; --kh-pink: #6f6c67; --kh-ph: #9a9792; --kh-blue: #111113 }
 .kh-swb[data-sw="mono"] i { background: linear-gradient(135deg, #77777d, #3a3a40) }
+
+/* ---------- round 3: today's goal with the last 7 days, PC and phone per day, what you kept + latest, pie mode ---------- */
+.kh-gbody { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 16px; align-items: end; margin: 2px 0 12px }
+.kh-gg svg { width: 100%; display: block }
+.kh-gwh { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding-right: 36px; font-size: 11.5px; color: rgba(255, 255, 255, .8); margin-bottom: 7px }
+.kh-gwh b { font: 600 12px var(--kh-mono); color: #fff; white-space: nowrap }
+.kh-gbars { position: relative; height: 84px; padding-right: 36px; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; align-items: end }
+.kh-gbar { all: unset; cursor: pointer; height: 100%; display: flex; align-items: flex-end; border-radius: 6px; background: rgba(255, 255, 255, .1); transition: background .15s }
+.kh-gbar i { display: block; width: 100%; border-radius: 6px; background: rgba(255, 255, 255, .5) }
+.kh-gbar.met i { background: #fff }
+.kh-gbar.today i { background: rgba(255, 255, 255, .5); box-shadow: inset 0 0 0 1.5px #fff }
+.kh-gbar.today.met i { background: #fff }
+.kh-gbar:hover { background: rgba(255, 255, 255, .2) }
+.kh-gbar:focus-visible { outline: 2px solid #fff; outline-offset: 1px }
+.kh-gline { position: absolute; left: -2px; right: 0; border-top: 1.5px dashed rgba(255, 255, 255, .85); pointer-events: none }
+.kh-gline span { position: absolute; right: 0; top: -9px; font: 600 10px var(--kh-mono); color: #fff; background: rgba(0, 0, 0, .28); padding: 1px 5px; border-radius: 5px; white-space: nowrap }
+.kh-gx { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; margin-top: 5px; padding-right: 36px; font: 500 10px var(--kh-mono); color: rgba(255, 255, 255, .72); text-align: center }
+.kh-gx span { white-space: nowrap }
+.kh-gx .now { color: #fff; font-weight: 700 }
+.kh-goal .kh-glass span { line-height: 1.3; display: block }
+.kh-dmix { display: flex; gap: 3px; height: 46px; margin-top: 14px }
+.kh-dmix i { flex: 1; display: flex; flex-direction: column; gap: 2px; border-radius: 3px; overflow: hidden; min-width: 2px }
+.kh-dmix i b { display: block; min-height: 0 }
+.kh-dmix i.z { background: var(--kh-panel2) }
+.kh-dmixl { display: flex; justify-content: space-between; gap: 8px; font: 500 10.5px var(--kh-mono); color: var(--kh-mute); margin-top: 5px; white-space: nowrap }
+.kh-kept { display: grid; grid-template-columns: 176px minmax(0, 1fr); gap: 12px; align-items: center }
+.kh-klist { display: flex; flex-direction: column; gap: 2px; min-width: 0 }
+.kh-lab11 { font-size: 10.5px; padding: 0 8px 2px }
+.kh-krow { all: unset; cursor: pointer; display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: 9px; padding: 6px 8px; border-radius: 10px; min-width: 0 }
+.kh-krow:hover { background: var(--kh-panel2) }
+.kh-krow:focus-visible { outline: 2px solid var(--kh-ink); outline-offset: -2px }
+.kh-krow > span { min-width: 0 }
+.kh-krow i { width: 8px; height: 8px; border-radius: 2px; margin-top: 6px }
+.kh-krow b { font-size: 13px; line-height: 1.35; font-weight: 500; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere }
+.kh-krow small { display: block; font: 500 11px var(--kh-mono); color: var(--kh-mute); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.kh-knone { font-size: 12.5px; padding: 6px 8px; line-height: 1.4 }
+.kh-pmode { padding: 2px }
+.kh-pmode button { height: 24px; padding: 0 9px; font-size: 12px; border-radius: 8px }
+.kh-hacts { display: flex; gap: 8px; align-items: center; flex: none }
+.kh-unit { font-size: 20px; font-weight: 600; color: var(--kh-mute) }
+.kh-goal .kh-glass span.kh-gl3 { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere }

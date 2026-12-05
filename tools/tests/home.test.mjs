@@ -316,3 +316,78 @@ test("a brand-new library: every figure copes with nothing at all", () => {
   assert.equal(H.isColour("pink"), false);
   void day;
 });
+
+test("round 2, the goal card: the last seven days, met days, the goal streak past seven days, the average", () => {
+  const today = "2026-12-05";
+  const h = H.emptyHome(today);
+  h.goal = { minutes: 30, todaySeconds: 25 * 60 };
+  // 10 days back all over 30 min, then today 25
+  h.year.days = Array.from({ length: 10 }, (_, i) => [H.addDays(today, -10 + i), 40 * 60]);
+  h.week.seconds = 3600; h.week.pages = 120;
+  const g = H.goalWeek(h, 30);
+  assert.equal(g.days.length, 7);
+  assert.equal(g.days[6][0], today);
+  assert.equal(g.days[6][1], 25, "today from the goal's own seconds");
+  assert.equal(g.met, 6);
+  assert.equal(g.streak, 10, "today not met yet keeps the days before");
+  assert.equal(g.left, 5);
+  assert.equal(g.avg, Math.round((6 * 40 + 25) / 7));
+  assert.equal(g.pace, 2);
+  // goalDays wins over the year's days
+  h.goalDays = [[H.addDays(today, -1), 0]];
+  assert.equal(H.goalWeek(h, 30).streak, 0);
+  h.goal.todaySeconds = 31 * 60;
+  assert.equal(H.goalWeek(h, 30).streak, 1);
+  assert.equal(H.goalWeek(h, 30).left, 0);
+});
+
+test("round 3, PC and phone each day: the week's days, else the last 30; tooltips", () => {
+  const today = "2026-12-05";
+  const h = H.emptyHome(today);
+  h.week.days[0] = [h.week.days[0][0], 1800, 600];
+  const w = H.mixBars(h, "week");
+  assert.equal(w.bars.length, 7);
+  assert.equal(w.bars[0].label, "Mon");
+  assert.equal(H.mixTip(w.bars[0]), `${H.dayLabel(h.week.days[0][0])} · 75% PC, 25% phone`);
+  assert.equal(w.bars[6].future, true);
+  assert.match(H.mixTip(w.bars[6]), /not yet$/);
+  assert.match(H.mixTip(w.bars[1]), /nothing read$/);
+  const m = H.mixBars(h, "month");
+  assert.equal(m.bars.length, 30);
+  assert.equal(m.bars[29].label, "5 Dec");
+  assert.equal(H.mixBars(h, "year").bars.length, 30);
+});
+
+test("round 2, the pie's Books: biggest first, Unsorted the faintest, counts in the list", () => {
+  const p = H.kindParts([["Fiction", 13827, 1], ["Unsorted", 440, 1], ["Comics", 247, 1], ["Non-fiction", 10920, 1]]);
+  assert.deepEqual(p.map((x) => [x.name, x.fill]), [["Fiction", 0], ["Non-fiction", 1], ["Unsorted", 3], ["Comics", 2]]);
+  assert.equal(p[0].detail, "13,827");
+  assert.equal(p[3].tip, "247 comics and manga");
+  assert.equal(H.kindParts(undefined).length, 0);
+  assert.equal(H.kindParts([["Fiction", 0, 0]]).length, 0);
+});
+
+test("round 3, a chapter on Home: numbers only, a chapter's own title never", () => {
+  assert.equal(H.chapterTag("ch. VII"), "ch. VII");
+  assert.equal(H.chapterTag("Chapter 12"), "ch. 12");
+  assert.equal(H.chapterTag("CHAPTER iii"), "ch. III");
+  assert.equal(H.chapterTag("Prologue 4"), "Prologue 4");
+  assert.equal(H.chapterTag("XIV."), "ch. XIV");
+  assert.equal(H.chapterTag("The Death of Lucy"), null);
+  assert.equal(H.chapterTag("Chapter 3: The Death of Lucy"), null);
+  assert.equal(H.chapterTag(null), null);
+});
+
+test("the goal card's pages to go: the book's own pace, else the week's, never past the book's end", async () => {
+  const H = await import("../../src/lib/home.ts");
+  // Clover: 202 pages to go in 70 minutes = 2.886 a minute; 5 minutes left = 14 pages
+  assert.equal(H.goalPages({ page: 20, pages: 222, secsLeft: 70 * 60 }, 5, 1), 14);
+  // an EPUB (no pages): the week's pace
+  assert.equal(H.goalPages({ page: null, pages: null, secsLeft: 3000 }, 10, 1.25), 13);
+  // never more than what's left of the book
+  assert.equal(H.goalPages({ page: 220, pages: 222, secsLeft: 600 }, 30, 1), 2);
+  // goal met, no book, no pace
+  assert.equal(H.goalPages({ page: 20, pages: 222, secsLeft: 4200 }, 0, 1), null);
+  assert.equal(H.goalPages(null, 5, 1), null);
+  assert.equal(H.goalPages({ page: null, pages: null, secsLeft: null }, 5, null), null);
+});

@@ -1,6 +1,7 @@
 // The sidebar (canvas row "Sidebar · the Reading card and reading days", board "B · Chosen"): the Reading
 // card on top (today's reading, the book being read, the reading days as a calendar), the sources, your
-// reading, the word of the day and Settings. It never scrolls and nothing is cut off: when the window is
+// reading, Learning (My words, Notes, Journal), Devices (round 2 board: This PC, the linked phones, Link a
+// device), the word of the day and Settings. It never scrolls and nothing is cut off: when the window is
 // short the calendar drops weeks first, then the word card its meaning, then the word card goes.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -12,8 +13,11 @@ import { dict, words, type Word } from "../lib/words";
 import { wordState } from "../lib/graphview";
 import { Cover } from "./Cover";
 import { Review } from "./Review";
+import { DeviceRows, DevicesOne, usePeer, usePeerStatus } from "./Devices";
+import { useNoteCount } from "./notes/kinds";
 import "../styles/reading-card.css";
 import { useStore, type Page } from "../lib/store";
+import { localCount } from "../lib/format";
 
 type Item = { page: Page; icon: string; label: string; count?: number; badge?: string };
 
@@ -246,7 +250,9 @@ const ROW = 23; // a calendar row: a 20 px day and the 3 px gap
 const maxWeeks = (h: number) => Math.min(26, 7 + Math.max(0, Math.floor((h - 1032) / ROW)));
 /**
  * How much of the sidebar shows, so it never scrolls: level 0 everything, 1 the word card without its
- * meaning, 2 no word card, 3 no book row, 4 no calendar, 5 tighter rows. At every level the calendar keeps
+ * meaning, 2 no word card, 3 no book row, 4 no calendar, 5 tighter rows (devices on one line each), 6 the
+ * devices as one row, 7 no section names and no "Add a server", 8 the tightest rows (a window at its smallest). At every
+ * level the calendar keeps
  * as many weeks as fit (never fewer than four); it starts again from everything when the room or the
  * content changes.
  */
@@ -271,26 +277,30 @@ function useFit(nav: React.RefObject<HTMLElement | null>, deps: unknown[]) {
     if (over <= 0) return;
     setFit((f) => {
       if (f.level < 4 && f.weeks > MIN_WEEKS) return { ...f, weeks: Math.max(MIN_WEEKS, f.weeks - Math.ceil(over / ROW)) };
-      return f.level < 5 ? { level: f.level + 1, weeks: maxWeeks(h) } : f;
+      return f.level < 8 ? { level: f.level + 1, weeks: maxWeeks(h) } : f;
     });
   });
   return fit;
 }
 
-export function useNavItems() {
-  const count = useStore((s) => s.books.filter((b) => b.source === "local").length);
+export function useNavItems(words: number | null = null) {
+  const count = useStore((s) => localCount(s.books));
   const gcount = useStore((s) => (s.g?.signedIn ? s.catalog.books.length : 0));
+  const notes = useNoteCount();
   // every server first (Grimmory for now), then this PC's folders
   const servers: Item[] = [{ page: "grimmory", icon: "cloud", label: "Grimmory", count: gcount }];
   const sources: Item[] = [...servers, { page: "local", icon: "folder", label: "Local", count }];
   const pages: Item[] = [
     { page: "lists", icon: "checklist", label: "Lists" },
     { page: "bookmarks", icon: "bookmarks", label: "Bookmarks" },
-    { page: "words", icon: "dictionary", label: "My words" },
+  ];
+  const learning: Item[] = [
+    { page: "words", icon: "dictionary", label: "My words", count: words ?? undefined },
+    { page: "notes", icon: "sticky_note_2", label: "Notes", count: notes ?? undefined },
     { page: "journal", icon: "history", label: "Journal" },
   ];
   const home: Item = { page: "home", icon: "space_dashboard", label: "Home" };
-  return { home, sources, pages };
+  return { home, sources, pages, learning };
 }
 
 export function Sidebar({ drawer, onPick }: { drawer?: boolean; onPick?: () => void }) {
@@ -301,11 +311,12 @@ export function Sidebar({ drawer, onPick }: { drawer?: boolean; onPick?: () => v
   const goSettings = useStore((s) => s.goSettings);
   const open = useStore((s) => s.open);
   const books = useStore((s) => s.books);
-  const { home, sources, pages } = useNavItems();
   const signedIn = useStore((s) => !!s.g?.signedIn);
   const upd = useUpdates((u) => u.phase === "found");
   const rd = useReadingDays();
   const wod = useWordOfDay();
+  const { home, sources, pages, learning } = useNavItems(wod.count || null);
+  const peer = usePeerStatus();
   const [reviewing, setReviewing] = useState<Word | null>(null);
   const nav = useRef<HTMLElement>(null);
   // the book being read: the last one opened that's started and not finished
@@ -316,7 +327,7 @@ export function Sidebar({ drawer, onPick }: { drawer?: boolean; onPick?: () => v
         .sort((a, b) => (b.openedAt ?? 0) - (a.openedAt ?? 0))[0] ?? null,
     [books],
   );
-  const fit = useFit(nav, [now?.id, wod.w?.id, wod.meaning, rd == null]);
+  const fit = useFit(nav, [now?.id, wod.w?.id, wod.meaning, rd == null, peer?.devices.length]);
 
   const pick = (p: Page) => {
     if (p === "local" && page === "local") goPlace({ folderId: null, sub: [] });
@@ -337,7 +348,7 @@ export function Sidebar({ drawer, onPick }: { drawer?: boolean; onPick?: () => v
   const where = now ? [now.chapter?.trim() || now.author || "", `${pct}%`].filter(Boolean).join(" · ") : "";
 
   return (
-    <nav ref={nav} className={`side ${drawer ? "drawer" : ""} ${fit.level >= 5 ? "tight" : ""}`} aria-label="Katana">
+    <nav ref={nav} className={`side ${drawer ? "drawer" : ""} ${fit.level >= 5 ? "tight" : ""} ${fit.level >= 8 ? "tighter" : ""}`} aria-label="Katana">
       <div className="rc">
         <button type="button" className="rtop" onClick={() => pick("journal")} title="Your reading days (Journal)">
           <span>
@@ -383,23 +394,29 @@ export function Sidebar({ drawer, onPick }: { drawer?: boolean; onPick?: () => v
         )}
       </div>
       {row(home)}
-      <div className="sl">Sources</div>
+      {fit.level < 7 && <div className="sl">Sources</div>}
       {sources.map(row)}
-      <button
-        type="button"
-        className="nv add"
-        onClick={() => {
-          if (signedIn) goSettings("sources");
-          else go("grimmory");
-          onPick?.();
-        }}
-        title={signedIn ? "Your servers (Settings › Sources)" : "Sign in to Grimmory"}
-      >
-        <i className="ms">add</i>
-        <span>Add a server</span>
-      </button>
-      <div className="sl">Your reading</div>
+      {fit.level < 7 && (
+        <button
+          type="button"
+          className="nv add"
+          onClick={() => {
+            if (signedIn) goSettings("sources");
+            else go("grimmory");
+            onPick?.();
+          }}
+          title={signedIn ? "Your servers (Settings › Sources)" : "Sign in to Grimmory"}
+        >
+          <i className="ms">add</i>
+          <span>Add a server</span>
+        </button>
+      )}
+      {fit.level < 7 && <div className="sl">Your reading</div>}
       {pages.map(row)}
+      {fit.level < 7 && <div className="sl">Learning</div>}
+      {learning.map(row)}
+      {fit.level < 7 && <div className="sl">Devices</div>}
+      {fit.level >= 6 ? <DevicesOne /> : <DeviceRows compact={fit.level >= 5} />}
       <div className="grow" />
       {wod.w && fit.level < 2 && <WordCard wod={wod} meaning={fit.level < 1} onReview={setReviewing} />}
       {row({ page: "settings", icon: "settings", label: "Settings", badge: upd ? "Update" : undefined })}
@@ -424,7 +441,8 @@ export function Rail() {
   const page = useStore((s) => s.page);
   const go = useStore((s) => s.go);
   const goPlace = useStore((s) => s.goPlace);
-  const { home, sources, pages } = useNavItems();
+  const { home, sources, pages, learning } = useNavItems();
+  const showDevices = usePeer((s) => s.show);
   const pick = (p: Page) => (p === "local" && page === "local" ? goPlace({ folderId: null, sub: [] }) : go(p));
   const item = (it: Item) => (
     <button type="button" key={it.page} className={`ri ${page === it.page ? "on" : ""}`} onClick={() => pick(it.page)}>
@@ -438,6 +456,11 @@ export function Rail() {
       {sources.map(item)}
       <hr />
       {pages.map(item)}
+      {learning.map(item)}
+      <button type="button" className="ri" onClick={() => showDevices("list")} title="This PC and the devices linked to it">
+        <i className="ms">devices</i>
+        <small>Devices</small>
+      </button>
       <div className="grow" />
       {item({ page: "settings", icon: "settings", label: "Settings" })}
     </nav>

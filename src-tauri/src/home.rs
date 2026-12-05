@@ -235,6 +235,10 @@ pub struct LibraryStats {
     pub gone: i64,
     /// [format in capitals, books, bytes], most bytes first
     pub formats: Vec<(String, i64, i64)>,
+    /// the pie's Books side: ["Fiction" | "Non-fiction" | "Comics" | "Unsorted", books, bytes], most books first
+    pub kinds: Vec<(String, i64, i64)>,
+    /// books not sorted into a kind yet (counted as Unsorted until the background sort reaches them)
+    pub kinds_pending: i64,
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -243,7 +247,40 @@ pub struct Kept {
     pub highlights: i64,
     pub words: i64,
     pub notes: i64,
+    /// the 3 newest things he kept: his own notes (their text only) and words ("word · meaning")
+    pub latest: Vec<KeptItem>,
 }
+
+#[derive(Serialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct KeptItem {
+    /// "note" or "word"
+    #[serde(rename = "type")]
+    pub kind_of: String,
+    pub id: i64,
+    /// a note's kind (idea, q, ...); "word" for a word
+    pub kind: String,
+    pub text: String,
+    pub book_id: Option<i64>,
+    pub chapter: Option<String>,
+    #[serde(skip)]
+    pub at: i64,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Device {
+    /// this PC's desk id, or a phone's device id
+    pub id: String,
+    pub name: String,
+    /// "pc" or "phone"
+    pub kind: String,
+    pub last_seen_at: Option<i64>,
+    pub online: bool,
+}
+
+/// A phone seen this recently is online.
+pub const ONLINE_MS: i64 = 5 * 60 * 1000;
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -285,6 +322,10 @@ pub struct Home {
     /// the 8 books added last, newest first: a folder's first fill (its first day) and files that only moved
     /// (a gone file with the same title and size) don't count
     pub recently_added: Vec<Added>,
+    /// this PC first, then each paired phone
+    pub devices: Vec<Device>,
+    /// the last 7 days ending today, oldest first: [day, seconds] (for the goal's week)
+    pub goal_days: Vec<(String, i64)>,
 }
 
 // ---------- days ----------
@@ -334,7 +375,7 @@ pub fn streak(days: &BTreeMap<String, i64>, today: NaiveDate) -> Streak {
 /// A paged book's place: its page, and its page count when page / fraction is a whole number (the page reader
 /// saves page n of N as n / N; a phone's rounded percentage usually isn't exact, and then the count is unknown).
 pub fn page_of(format: &str, location: Option<&str>, fraction: Option<f64>) -> (Option<i64>, Option<i64>) {
-    if !matches!(format, "pdf" | "cbz" | "cbr" | "djvu") {
+    if !matches!(format, "pdf" | "djvu") && !crate::meta::is_comic(format) {
         return (None, None);
     }
     let page = location.and_then(|l| l.trim().parse::<i64>().ok()).filter(|p| *p >= 1);
@@ -712,6 +753,8 @@ pub fn home_dashboard(conn: &Connection, now: i64) -> rusqlite::Result<Home> {
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?;
 
+    let kinds_pie = crate::kinds::pie(conn)?;
+
     // kept this month: highlights, words, notes (on highlights and bookmarks)
     let m = day_ms(month_start);
     let count = |sql: &str| -> rusqlite::Result<i64> { conn.query_row(sql, [m], |r| r.get(0)) };
@@ -720,6 +763,7 @@ pub fn home_dashboard(conn: &Connection, now: i64) -> rusqlite::Result<Home> {
         words: count("SELECT COUNT(*) FROM words WHERE created_at >= ?1")?,
         notes: count("SELECT COUNT(*) FROM highlights WHERE deleted_at IS NULL AND created_at >= ?1 AND trim(COALESCE(note, '')) <> ''")?
             + count("SELECT COUNT(*) FROM bookmarks WHERE deleted_at IS NULL AND created_at >= ?1 AND trim(COALESCE(note, '')) <> ''")?,
+        latest: kept_latest(conn)?,
     };
 
     // the two weeks of the "when you read" grid: [day, 24 hours], the 14 days ending today (the hourly log, and
@@ -837,7 +881,7 @@ pub fn home_dashboard(conn: &Connection, now: i64) -> rusqlite::Result<Home> {
         up_next,
         top_week,
         finished,
-        library: LibraryStats { books, bytes, authors, gone, formats },
+        library: LibraryStats { books, bytes, authors, gone, formats, kinds: kinds_pie.0, kinds_pending: kinds_pie.1 },
         kept,
         two_week_hours,
         week_sittings,
@@ -845,7 +889,58 @@ pub fn home_dashboard(conn: &Connection, now: i64) -> rusqlite::Result<Home> {
         periods,
         library_path,
         recently_added,
+        devices: devices(conn, now)?,
+        goal_days: (0..7).map(|i| { let d = today - Duration::days(6 - i); (key(d), secs(d)) }).collect(),
     })
+}
+
+/// His 3 newest notes (his words only: no passage) and words (with their meaning), newest first.
+fn kept_latest(conn: &Connection) -> rusqlite::Result<Vec<KeptItem>> {
+    let clip = |s: &str, n: usize| -> String {
+        let one = s.split_whitespace().collect::<Vec<_>>().join(" ");
+        if one.chars().count() > n {
+            format!("{}…", one.chars().take(n).collect::<String>().trim_end())
+        } else {
+            one
+        }
+    };
+    let mut out: Vec<KeptItem> = vec![];
+    let mut st = conn.prepare(
+        "SELECT id, kind, note, book_id, chapter, created_at FROM highlights
+         WHERE deleted_at IS NULL AND trim(COALESCE(note, '')) <> '' ORDER BY created_at DESC, id DESC LIMIT 3",
+    )?;
+    for r in st.query_map([], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?, r.get::<_, Option<String>>(4)?, r.get::<_, i64>(5)?))
+    })? {
+        let (id, kind, note, book, chapter, at) = r?;
+        out.push(KeptItem { kind_of: "note".into(), id, kind, text: clip(&note, 280), book_id: Some(book), chapter, at });
+    }
+    let mut st = conn.prepare("SELECT id, word, meaning, book_id, chapter, created_at FROM words ORDER BY created_at DESC, id DESC LIMIT 3")?;
+    for r in st.query_map([], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, Option<i64>>(3)?, r.get::<_, Option<String>>(4)?, r.get::<_, i64>(5)?))
+    })? {
+        let (id, word, meaning, book, chapter, at) = r?;
+        let text = match meaning.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
+            Some(m) => format!("{word} · {}", clip(m, 160)),
+            None => word,
+        };
+        out.push(KeptItem { kind_of: "word".into(), id, kind: "word".into(), text, book_id: book, chapter, at });
+    }
+    out.sort_by(|a, b| b.at.cmp(&a.at).then(b.id.cmp(&a.id)));
+    out.truncate(3);
+    Ok(out)
+}
+
+/// This PC, then the phones paired with it (the ones seen last first).
+fn devices(conn: &Connection, now: i64) -> rusqlite::Result<Vec<Device>> {
+    let id = crate::db::get_setting(conn, "peer.deskId")?.filter(|s| !s.is_empty()).unwrap_or_else(|| "this-pc".into());
+    let mut out = vec![Device { id, name: crate::peer::desk_name(), kind: "pc".into(), last_seen_at: Some(now), online: true }];
+    let mut st = conn.prepare("SELECT device_id, name, seen_at FROM peer_devices ORDER BY COALESCE(seen_at, paired_at) DESC")?;
+    for r in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<i64>>(2)?)))? {
+        let (id, name, seen) = r?;
+        out.push(Device { id, name, kind: "phone".into(), last_seen_at: seen, online: seen.is_some_and(|s| now - s < ONLINE_MS) });
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -1083,6 +1178,54 @@ mod tests {
     }
 
     #[test]
+    fn home_shows_what_he_kept_the_kinds_pie_and_the_devices() {
+        let c = db();
+        let now = ms(DAY, 20, 0, 0);
+        book(&c, 1, "One", "epub", 10, Some(0.4), None);
+        book(&c, 2, "Two", "cbz", 5, None, None);
+        crate::kinds::set(&c, 1, "fiction").unwrap();
+        // a highlight with his note, then a passage alone, then a word: the newest first, no passage words
+        let h = crate::highlights::add(
+            &c,
+            &crate::highlights::NewHighlight {
+                book_id: 1,
+                cfi: "epubcfi(/6/4!/4/2,/1:0,/1:5)",
+                text: "words from the book",
+                chapter: Some("One"),
+                fraction: Some(0.1),
+                page_label: None,
+                color: "yellow",
+                style: "highlight",
+                note: Some("my  own\nthought"),
+                kind: None,
+                tags: None,
+            },
+        )
+        .unwrap();
+        c.execute("UPDATE highlights SET created_at = ?2 WHERE id = ?1", params![h.id, now - 3000]).unwrap();
+        c.execute(
+            "INSERT INTO words (uuid, word, headword, book_id, meaning, created_at, updated_at) VALUES ('w', 'gruel', 'gruel', 1, 'thin porridge', ?1, ?1)",
+            [now - 1000],
+        )
+        .unwrap();
+        let token = crate::peer::pair::new_token();
+        crate::peer::pair::add_device(&c, "dev-1", "Galaxy", &token, now - 60_000).unwrap();
+        crate::peer::pair::add_device(&c, "dev-2", "Old tablet", &crate::peer::pair::new_token(), now - 86_400_000).unwrap();
+        let v = serde_json::to_value(home_dashboard(&c, now).unwrap()).unwrap();
+        let latest = &v["kept"]["latest"];
+        assert_eq!(latest.as_array().unwrap().len(), 2);
+        assert_eq!(latest[0], json!({"type": "word", "id": latest[0]["id"], "kind": "word", "text": "gruel · thin porridge", "bookId": 1, "chapter": null}));
+        assert_eq!((latest[1]["type"].as_str(), latest[1]["kind"].as_str(), latest[1]["text"].as_str()), (Some("note"), Some("idea"), Some("my own thought")));
+        assert!(!v["kept"].to_string().contains("words from the book"));
+        assert_eq!(v["library"]["kinds"], json!([["Fiction", 1, 10], ["Unsorted", 1, 5]]));
+        assert_eq!(v["library"]["kindsPending"], 1);
+        let d = v["devices"].as_array().unwrap();
+        assert_eq!(d.len(), 3);
+        assert_eq!((d[0]["kind"].as_str(), d[1]["name"].as_str(), d[1]["online"].as_bool(), d[2]["online"].as_bool()), (Some("pc"), Some("Galaxy"), Some(true), Some(false)));
+        assert_eq!(d[1]["lastSeenAt"], now - 60_000);
+    }
+
+    #[test]
     fn the_answer_has_the_contracts_shape() {
         let c = db();
         let now = ms(DAY, 20, 0, 0);
@@ -1095,7 +1238,7 @@ mod tests {
             keys(&v),
             want(&["at", "today", "goal", "streak", "week", "todayDetail", "year", "months", "hours", "weekdays", "continue",
                 "bookDays", "reading", "recent", "almostDone", "upNext", "topWeek", "finished", "library", "kept",
-                "twoWeekHours", "weekSittings", "recentDays", "periods", "libraryPath", "recentlyAdded"])
+                "twoWeekHours", "weekSittings", "recentDays", "periods", "libraryPath", "recentlyAdded", "devices", "goalDays"])
         );
         assert_eq!(keys(&v["goal"]), want(&["minutes", "todaySeconds"]));
         assert_eq!(v["goal"]["minutes"], 45);
@@ -1115,8 +1258,12 @@ mod tests {
             want(&["bookId", "title", "author", "format", "fraction", "openedAt", "lastDevice", "secsLeft"])
         );
         assert_eq!(keys(&v["finished"]), want(&["year", "month", "week"]));
-        assert_eq!(keys(&v["library"]), want(&["books", "bytes", "authors", "gone", "formats"]));
-        assert_eq!(keys(&v["kept"]), want(&["highlights", "words", "notes"]));
+        assert_eq!(keys(&v["library"]), want(&["books", "bytes", "authors", "gone", "formats", "kinds", "kindsPending"]));
+        assert_eq!(keys(&v["kept"]), want(&["highlights", "words", "notes", "latest"]));
+        assert_eq!(keys(&v["devices"][0]), want(&["id", "name", "kind", "lastSeenAt", "online"]));
+        assert_eq!((v["devices"][0]["kind"].as_str(), v["devices"][0]["online"].as_bool()), (Some("pc"), Some(true)));
+        assert_eq!(v["goalDays"].as_array().unwrap().len(), 7);
+        assert_eq!(v["goalDays"][6], json!(["2026-11-20", 0]));
         assert_eq!(v["months"].as_array().unwrap().len(), 12);
         assert_eq!(v["hours"].as_array().unwrap().len(), 24);
         assert_eq!(v["weekdays"].as_array().unwrap().len(), 7);
@@ -1146,7 +1293,7 @@ mod tests {
         assert!(empty["continue"].is_null());
         assert_eq!(empty["bookDays"], json!([]));
         assert_eq!(empty["recentlyAdded"], json!([]));
-        assert_eq!(keys(&empty).len(), 26);
+        assert_eq!(keys(&empty).len(), 28);
     }
 
     #[test]

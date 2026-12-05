@@ -3,12 +3,13 @@
 // Board: dots, heat, barcode / sittingsBar, timeline, pills, pebble.
 import { Fragment, useMemo, useState } from "react";
 import {
-  bestMonth, clock, dayLabel, dayShort, dotColumns, gridReadOff, HEAT_SHORT, HEAT_SLOTS, heatMix, hm, libraryParts, MONTHS,
+  bestMonth, clock, dayLabel, dayShort, dotColumns, gridReadOff, HEAT_SHORT, HEAT_SLOTS, heatMix, hm, kindParts, libraryParts, MONTHS,
   MONTHS_LONG, parseDay, pctLabel, SIT_AXIS, sitBar, slotName, squares, twoWeekGrid, fmtBytes, fmtInt, type Sitting,
 } from "../../lib/home";
 import { pebblePie } from "../../lib/pebble";
 import { Card, CountUp, Dot, Go, Head, press, useBook } from "./parts";
 import { useHomeCtx } from "./ctx";
+import { useHomePrefs } from "./prefs";
 
 // ---------- reading time: stacked squares (ref 1) ----------
 export function Dots({ minH = 180 }: { minH?: number }) {
@@ -61,7 +62,7 @@ export function Heat({ short, sum, aspect = 1.38 }: { short?: boolean; sum?: boo
   const ro = gridReadOff(g);
   const rows = short ? HEAT_SHORT : HEAT_SLOTS, n = g.days.length;
   return (
-    <Card className="kh-heatcard">
+    <Card className="kh-heatcard kh-fill">
       <div className="kh-ch">
         <span className="kh-lab">When you read{short ? "" : " · two weeks"}</span>
         <span className="kh-legend">
@@ -70,7 +71,7 @@ export function Heat({ short, sum, aspect = 1.38 }: { short?: boolean; sum?: boo
           <span>more</span>
         </span>
       </div>
-      <div className="kh-heat2" style={{ gridTemplateColumns: `${short ? 26 : 42}px repeat(${n},minmax(0,1fr))` }}>
+      <div className="kh-heat2" style={{ gridTemplateColumns: `${short ? 26 : 42}px repeat(${n},minmax(0,1fr))`, gridTemplateRows: `repeat(${rows.length},auto) min-content` }}>
         {rows.map((r, ri) => (
           <Fragment key={ri}>
             <span className="kh-hd">{r}</span>
@@ -169,7 +170,7 @@ export function Timeline() {
   const { h, phone, acts } = useHomeCtx();
   const days = h.weekSittings.slice(-7);
   return (
-    <Card>
+    <Card className="kh-fill">
       <Head lab={`Sittings · last ${days.length} days`} title="When and where you read">
         <span className="kh-legend">
           <span><Dot c="var(--kh-pc)" /> PC</span>
@@ -208,11 +209,11 @@ export function Pills({ sum, height }: { sum?: boolean; height?: number }) {
   const lab = (i: number) => `${MONTHS[i]} · ${v[i] ? hm(v[i]) : "nothing"}${i === cur ? " so far" : ""}`;
   const title = !best ? `No reading in ${h.year.year} yet` : best.isNow ? `${MONTHS_LONG[best.i]} is your biggest month yet` : `${MONTHS_LONG[best.i]} was your biggest month`;
   return (
-    <Card>
+    <Card className="kh-fill">
       <Head lab={`Hours each month · ${h.year.year}`} title={title}>
         <Go to="Journal" onClick={() => acts.go("journal")} />
       </Head>
-      <div className="kh-pills" style={height ? { height } : undefined}>
+      <div className="kh-pills" style={height ? ({ "--plh": `${height}px` } as React.CSSProperties) : undefined}>
         {v.map((x, i) => (
           <button type="button" key={i} className={`kh-pl ${i === sel ? "cur" : ""} ${i === 0 ? "first" : i === 11 ? "last" : ""} ${i > cur ? "fut" : ""}`} aria-label={lab(i)} aria-pressed={i === sel} onClick={() => setSel(i)} data-tip={i === sel ? undefined : lab(i)}>
             <i style={{ height: `${Math.max(12, (x / mx) * 100)}%`, opacity: x ? undefined : 0.35 }} />
@@ -223,36 +224,74 @@ export function Pills({ sum, height }: { sum?: boolean; height?: number }) {
       <div className="kh-plx">{MONTHS.map((m, i) => <span key={i}>{m[0]}</span>)}</div>
       {sum && (
         <div className="kh-small3">
-          <div><b>{hm(v.reduce((a, b) => a + b, 0))}</b><span>{h.year.year} so far</span></div>
-          <div><b>{hm(done.reduce((a, b) => a + b, 0) / Math.max(1, done.length))}</b><span>a month, on average</span></div>
-          <div><b>{best ? `${MONTHS[best.i]} · ${hm(v[best.i])}` : "–"}</b><span>your best month</span></div>
+          <div><b className="kh-nw">{hm(v.reduce((a, b) => a + b, 0))}</b><span>{h.year.year} so far</span></div>
+          <div><b className="kh-nw">{hm(done.reduce((a, b) => a + b, 0) / Math.max(1, done.length))}</b><span>a month, on average</span></div>
+          {/* review: "Nov · 22 h 59 m" left "m" alone on a line in a third of the card, so the month goes in the label */}
+          <div><b className="kh-nw">{best ? hm(v[best.i]) : "–"}</b><span>{best ? `${MONTHS[best.i]}, your best month` : "your best month"}</span></div>
         </div>
       )}
     </Card>
   );
 }
 
-// ---------- what fills the library, by size: the pebble pie (ref 2) ----------
+// ---------- what's in the library: the pebble pie (ref 2), by kind (Books) or by size (Space), round 2 ----------
 export function Pebble() {
   const { h, libName, ck, acts } = useHomeCtx();
-  const parts = useMemo(() => libraryParts(h.library.formats), [h.library.formats]);
-  const pie = useMemo(() => (parts.length ? pebblePie(parts.map((p) => p.share * 100)) : null), [parts]);
+  const mode = useHomePrefs((p) => p.pie);
+  const setPrefs = useHomePrefs((p) => p.set);
+  const kinds = useMemo(() => kindParts(h.library.kinds), [h.library.kinds]);
+  const books = mode === "books" && kinds.length > 0;
+  const space = useMemo(() => libraryParts(h.library.formats), [h.library.formats]);
+  const parts = books ? kinds : space.map((p, i) => ({ ...p, fill: i }));
+  const pie = useMemo(() => (parts.length ? pebblePie(parts.map((p) => p.share * 100), books ? "books" : "space") : null), [parts, books]);
   const [hov, setHov] = useState<number | null>(null);
-  const tip = (i: number) => `${parts[i].tip} · ${pctLabel(parts[i].share)} of the space · ${parts[i].detail}`;
+  const what = books ? "of your books" : "of the space";
+  // Space (board pebble()): the room itself is the big figure, in GB; a library under 0.1 GB keeps the book count
+  const bigGb = h.library.bytes >= 0.1e9 ? Math.round(h.library.bytes / 1e8) / 10 : 0;
+  const tip = (i: number) => `${parts[i].tip} · ${pctLabel(parts[i].share)} ${what}${books ? "" : ` · ${parts[i].detail}`}`;
   return (
     <Card className="kh-pebc">
-      <Head lab={`What fills ${libName}`}>
+      <Head lab={books ? `What's in ${libName}` : `What fills ${libName}`}>
+        <span className="kh-hacts">
+        {kinds.length > 0 && (
+          <span className="kh-aseg kh-pmode" role="group" aria-label="Count by">
+            {(
+              [
+                ["books", "Books"],
+                ["space", "Space"],
+              ] as const
+            ).map(([m, l]) => (
+              <button type="button" key={m} aria-pressed={(books ? "books" : "space") === m} onClick={() => setPrefs({ pie: m })}>
+                {l}
+              </button>
+            ))}
+          </span>
+        )}
         <Go to="Local" onClick={() => acts.go("local")} />
+        </span>
       </Head>
       {pie ? (
         <div className="kh-pebg">
           <div className="kh-pebl">
-            <div className="kh-big"><CountUp key={ck} id="books" value={h.library.books} /></div>
-            <div className="kh-mute">{h.library.books === 1 ? "book" : "books"} · {fmtBytes(h.library.bytes)}</div>
+            {books || !bigGb ? (
+              <>
+                <div className="kh-big"><CountUp key={ck} id="books" value={h.library.books} /></div>
+                <div className="kh-mute">
+                  {books ? "books, by what they are" : `${h.library.books === 1 ? "book" : "books"} · ${fmtBytes(h.library.bytes)}`}
+                  {/* api.md: books the background sort hasn't reached yet count as Unsorted meanwhile */}
+                  {books && (h.library.kindsPending ?? 0) > 0 && <> · {fmtInt(h.library.kindsPending ?? 0)} still being sorted</>}
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="kh-big"><CountUp key={ck} id="gb" f="d1" value={bigGb} /><small className="kh-unit"> GB</small></div>
+                <div className="kh-mute">{fmtInt(h.library.books)} {h.library.books === 1 ? "book" : "books"}, by the room they take</div>
+              </>
+            )}
             <div className="kh-lst" onMouseLeave={() => setHov(null)}>
               {parts.map((p, i) => (
                 <div key={p.name} className={`kh-lrow ${hov === i ? "hl" : ""}`} onMouseEnter={() => setHov(i)} data-tip={tip(i)} {...press(() => acts.go("local"))}>
-                  <span><i className="kh-sw" style={{ background: `var(--kh-pf${i})` }} />{p.name} · {pctLabel(p.share)}</span>
+                  <span><i className="kh-sw" style={{ background: `var(--kh-pf${p.fill})` }} />{p.name} · {pctLabel(p.share)}</span>
                   <span>{p.detail}</span>
                 </div>
               ))}
@@ -262,7 +301,7 @@ export function Pebble() {
               <div><span>Files gone</span><b>{fmtInt(h.library.gone)}</b></div>
             </div>
           </div>
-          <svg className={`kh-pie ${hov != null ? "hov" : ""}`} viewBox="-6 -6 212 212" role="img" aria-label={`What fills ${libName} by size`} onMouseLeave={() => setHov(null)}>
+          <svg className={`kh-pie ${hov != null ? "hov" : ""}`} viewBox="-6 -6 212 212" role="img" aria-label={books ? "Your books by kind" : `What fills ${libName} by size`} onMouseLeave={() => setHov(null)}>
             {pie.pieces.map((G, i) => {
               const dx = G.c[0] - G.J[0], dy = G.c[1] - G.J[1], k = 4 / (Math.hypot(dx, dy) || 1);
               return (
@@ -270,7 +309,7 @@ export function Pebble() {
                   key={`p${i}`}
                   className={`kh-seg ${hov === i ? "on" : ""}`}
                   d={G.d}
-                  style={{ fill: `var(--kh-pf${i})`, ["--tx" as string]: `${(dx * k).toFixed(1)}px`, ["--ty" as string]: `${(dy * k).toFixed(1)}px` }}
+                  style={{ fill: `var(--kh-pf${parts[i].fill})`, ["--tx" as string]: `${(dx * k).toFixed(1)}px`, ["--ty" as string]: `${(dy * k).toFixed(1)}px` }}
                   data-tip={tip(i)}
                   onMouseEnter={() => setHov(i)}
                   onClick={() => acts.go("local")}
@@ -278,7 +317,7 @@ export function Pebble() {
               );
             })}
             {pie.pieces.map((G, i) => (
-              <text key={`t${i}`} x={G.c[0].toFixed(1)} y={(G.c[1] + 4.5).toFixed(1)} textAnchor="middle" style={{ fill: `var(--kh-pt${i})` }}>
+              <text key={`t${i}`} x={G.c[0].toFixed(1)} y={(G.c[1] + 4.5).toFixed(1)} textAnchor="middle" style={{ fill: `var(--kh-pt${parts[i].fill})` }}>
                 {pctLabel(parts[i].share)}
               </text>
             ))}
@@ -287,7 +326,7 @@ export function Pebble() {
       ) : (
         <div className="kh-empty">
           <b>No books here yet</b>
-          <span>Add a folder of books and this shows what fills it, by size.</span>
+          <span>Add a folder of books and this shows what fills it, by kind and by size.</span>
           <button type="button" className="kh-open" onClick={() => acts.go("local")}>Add a folder in Local</button>
         </div>
       )}

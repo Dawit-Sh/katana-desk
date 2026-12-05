@@ -6,6 +6,9 @@ import { agoShort, bookDaysView, dayLabel, fmtBytes, fmtName, hm, isPc, MONTHS, 
 import { Card, Dot, Go, HCover, Head, LEFT, Prog, RIGHT, Ring, Stroke, glideBy, pct, press, useBook, useRow } from "./parts";
 import { useHomeCtx } from "./ctx";
 
+/** A date is kept on one line ("Wed 25 Nov"): review round 1 found "Nov" alone on a line. */
+const keep = (s: string) => s.replace(/ /g, "\u00a0");
+
 const PASTELS = ["#ffd84d", "#b79cff", "#7fe3ef"];
 const devDot = (d: string) => (isPc(d) ? "var(--kh-pc)" : "var(--kh-ph)");
 const placeOf = (b: { fraction: number | null; page?: number | null; pages?: number | null }) => (b.page && b.pages ? `p. ${b.page} of ${b.pages}` : `${pct(b.fraction)}% read`);
@@ -99,7 +102,7 @@ export function BookDays() {
           <div><b>{v.daysRead} of {n}</b><span>days you read it</span></div>
           <div><b>{v.avgSitting ? hm(v.avgSitting) : "–"}</b><span>an average sitting</span></div>
           {v.gain != null && start != null ? (
-            <div><b>+{pct(v.gain)}%</b><span>{start <= 0.004 && v.firstDay ? `since you started, ${dayLabel(v.firstDay)}` : `since ${dayLabel(v.cols[0].day)}`}</span></div>
+            <div><b>+{pct(v.gain)}%</b><span>{start <= 0.004 && v.firstDay ? `since you started, ${keep(dayLabel(v.firstDay))}` : `since ${keep(dayLabel(v.cols[0].day))}`}</span></div>
           ) : v.gain != null ? (
             <div><b>+{pct(v.gain)}%</b><span>in these two weeks{v.firstDay ? `, from ${dayLabel(v.firstDay).replace(/ \w+$/, "")}` : ""}</span></div>
           ) : (
@@ -364,12 +367,12 @@ export function Top5({ n = 5 }: { n?: number }) {
   const { h, per, acts } = useHomeCtx();
   const q = periodView(h, per), L = q.top.slice(0, n);
   return (
-    <Card>
+    <Card className="kh-fill">
       <Head lab="Most read" title={`Top ${Math.max(1, Math.min(n, L.length || n))} ${q.name}`}>
         <Go to="Journal" onClick={() => acts.go("journal")} />
       </Head>
       {L.length ? (
-        <div className="kh-tops">{L.map((t, i) => <TopRow key={t.bookId} id={t.bookId} title={t.title} seconds={t.seconds} i={i} />)}</div>
+        <div className={`kh-tops ${L.length >= 4 ? "kh-grow" : ""}`}>{L.map((t, i) => <TopRow key={t.bookId} id={t.bookId} title={t.title} seconds={t.seconds} i={i} />)}</div>
       ) : (
         <span className="kh-mute kh-small">Nothing read {q.name} yet. The books you read most land here, with their time.</span>
       )}

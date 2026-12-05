@@ -93,3 +93,14 @@ test("the wedges' meeting point sits behind the centre for a piece over half the
   assert.ok(big.a > small.a * 2.5);
   assert.ok(polyDistance(big.poly, small.poly) >= GAP - 0.05);
 });
+
+test("round 2, Books: his library by kind (13,827 / 10,920 / 440 / 247) draws as the board's pebble, the gaps even", () => {
+  const r = pebblePie([13827, 10920, 440, 247], "books");
+  assert.equal(r.kind, "pebble");
+  assert.ok(piecesOk(r.pieces, r.drawn));
+  // unbent shares (power 1), the two small ones lifted to be seen
+  assert.ok(r.drawn[0] > 0.44 && r.drawn[0] < 0.47, String(r.drawn[0]));
+  for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) assert.ok(polyDistance(r.pieces[i].poly, r.pieces[j].poly) >= GAP - 0.05);
+  // two kinds: wedges
+  assert.equal(pebblePie([10, 3], "books").kind, "wedges");
+});

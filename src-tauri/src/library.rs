@@ -158,10 +158,12 @@ fn index_file(app: &AppHandle, path: &Path, folder_id: Option<i64>, rel_dir: &st
             }
         }
     };
+    let kind = crate::kinds::of_file(&path_s, &format, m.opf.as_deref());
     let cover_path = l.covers_dir.join(format!("{id}.jpg"));
     let cover = m.cover.and_then(|bytes| meta::save_cover(&bytes, &cover_path)).map(|_| cover_path.to_string_lossy().to_string());
     let conn = l.db.0.lock().unwrap();
     let _ = db::set_cover(&conn, id, cover.as_deref());
+    let _ = crate::kinds::set(&conn, id, kind);
     true
 }
 
@@ -278,6 +280,7 @@ pub fn scan_in_background(app: AppHandle, only: Option<Vec<i64>>) {
         crate::pages::fill_covers(&app);
         set_scanning(&app, false);
         let _ = app.emit("library-changed", ());
+        crate::kinds::fill_in_background(app.clone());
     });
 }
 

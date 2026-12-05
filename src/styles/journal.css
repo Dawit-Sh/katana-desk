@@ -1,0 +1,114 @@
+/* The Journal (round 3, 2026-12-05): the board's journalPage (katana-dashboard.html .j* rules), on Home's .kh tokens. */
+.kj-page { display: flex; flex-direction: column; gap: 12px }
+.kj-page > .kh-row, .kj-page > .kh-card { margin: 0 }
+.kj-wrap { display: grid; grid-template-columns: 330px minmax(0, 1fr); gap: 14px; align-items: start }
+.kj-left { display: flex; flex-direction: column; gap: 14px; min-width: 0 }
+
+/* the calendar: four weeks, a dot as big as the time read, the kinds kept in the corner */
+.kj-cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px }
+.kj-wd { font: 500 10.5px var(--kh-mono); color: var(--kh-mute); text-align: center; padding-bottom: 2px }
+.kj-c { all: unset; cursor: pointer; position: relative; height: 50px; border-radius: 10px; display: flex; flex-direction: column; align-items: center; gap: 2px; padding-top: 5px; box-sizing: border-box }
+.kj-c:hover { background: var(--kh-panel2) }
+.kj-c:focus-visible { outline: 2px solid var(--kh-ink); outline-offset: -2px }
+.kj-c[aria-pressed=true] { box-shadow: inset 0 0 0 1.5px var(--kh-ink) }
+.kj-c > span:first-child { font: 600 11.5px var(--kh-mono) }
+.kj-c.today > span:first-child { color: var(--kh-blue) }
+.kj-c.fut { cursor: default; color: var(--kh-mute); opacity: .5 }
+.kj-c.fut:hover { background: none }
+.kj-o { height: 24px; display: grid; place-items: center }
+.kj-o i { border-radius: 50%; background: var(--kh-blue); display: block }
+.kj-o i.nil { width: 6px; height: 6px; background: none; box-shadow: inset 0 0 0 1.5px var(--kh-mute); opacity: .6 }
+.kj-n { position: absolute; top: 5px; right: 4px; display: flex; flex-direction: column; gap: 2px }
+.kj-n i { width: 5px; height: 5px; border-radius: 50%; display: block }
+.kj-lg { display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: var(--kh-blue); vertical-align: -1px }
+
+/* Review's three cards */
+.kj-rvgo { width: 100%; box-sizing: border-box; margin-top: 10px; justify-content: center }
+.kj-rvnone { font-size: 13px; line-height: 1.45; padding: 4px 2px }
+
+/* the day's page */
+.kj-ent { display: flex; flex-direction: column; gap: 6px; min-width: 0 }
+.kj-eh { display: flex; justify-content: space-between; align-items: flex-end; gap: 14px; margin-bottom: 8px; flex-wrap: wrap }
+.kj-dh { font-size: 30px; font-weight: 800; letter-spacing: -.02em; line-height: 1.05; margin-top: 2px }
+.kj-fig { display: flex; gap: 22px }
+.kj-fig b { display: block; font: 600 20px var(--kh-mono); white-space: nowrap }
+.kj-fig span { font-size: 12px; color: var(--kh-mute) }
+.kj-nil { color: var(--kh-mute); padding: 10px 0 4px }
+.kj-code { height: 34px }
+.kj-l { margin-top: 14px; margin-bottom: 4px }
+.kj-books { display: flex; flex-direction: column; gap: 2px }
+.kj-bk { all: unset; cursor: pointer; display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 6px; border-radius: 10px; min-width: 0 }
+.kj-bk:hover { background: var(--kh-panel2) }
+.kj-bk:focus-visible { outline: 2px solid var(--kh-ink); outline-offset: -2px }
+.kj-bk.off { cursor: default }
+.kj-bk.off:hover { background: none }
+.kj-bk .kh-cov { border-radius: 4px; box-shadow: none; width: 30px }
+.kj-bk > span:nth-child(2) { min-width: 0 }
+.kj-bk b { display: block; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.kj-bk small { font-size: 12px; color: var(--kh-mute); display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis }
+.kj-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex: none }
+.kj-m { font: 500 12.5px/1.35 var(--kh-mono); color: var(--kh-mute); text-align: right; white-space: nowrap }
+.kj-notes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px }
+/* an odd last card takes the whole row, as the board's .ncards do (review: an empty slot beside it) */
+.kj-notes > :last-child:nth-child(odd) { grid-column: 1 / -1 }
+.kj-nmini { background: var(--kh-panel2); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 7px; position: relative; overflow: hidden; min-width: 0 }
+.kj-nmini::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 3px; background: var(--k) }
+.kj-nmt { font-size: 13.5px; line-height: 1.45; overflow-wrap: anywhere }
+.kj-nmf { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-width: 0 }
+.kj-nmf .kn-pl { margin: 0 }
+.kj-words { display: flex; gap: 6px; flex-wrap: wrap }
+.kj-wchip { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; padding: 4px 10px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--kh-line); max-width: 100%; box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.kj-wchip:hover { box-shadow: inset 0 0 0 1px var(--kh-mute) }
+.kj-wchip:focus-visible { outline: 2px solid var(--kh-ink); outline-offset: 1px }
+.kj-wchip i { width: 7px; height: 7px; border-radius: 50%; flex: none }
+
+/* Stats: what you kept, a little stack of index cards for each kind, and the words as dots */
+.kj-kbox { display: flex; gap: 8px; align-items: flex-end; padding: 6px 2px 0 }
+.kj-kst { all: unset; cursor: pointer; flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 2px; border-radius: 10px }
+.kj-kst:hover { background: var(--kh-panel2) }
+.kj-kst:focus-visible { outline: 2px solid var(--kh-ink); outline-offset: -2px }
+.kj-stk { position: relative; width: 44px; height: 62px }
+.kj-stk i { position: absolute; left: 0; width: 44px; height: 30px; border-radius: 5px; background: var(--k); box-shadow: 0 -1px 0 rgba(0, 0, 0, .28) }
+.kj-kst b { font: 600 15px var(--kh-mono) }
+.kj-kst small { font-size: 11px; color: var(--kh-mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100% }
+.kj-knone { font-size: 13px; line-height: 1.45; padding: 4px 2px }
+.kj-wl { margin: 14px 0 8px }
+.kj-wdots { display: flex; flex-wrap: wrap; gap: 5px; align-items: center }
+.kj-wdots button { all: unset; cursor: pointer; width: 12px; height: 12px; border-radius: 50%; transition: transform .12s }
+.kj-wdots button:hover { transform: scale(1.35) }
+.kj-wdots button:focus-visible { outline: 2px solid var(--kh-ink); outline-offset: 1px }
+.kj-wdots .kj-more { width: auto; height: auto; border-radius: 999px; padding: 1px 8px; font: 600 11px var(--kh-mono); color: var(--kh-mute); box-shadow: inset 0 0 0 1px var(--kh-line) }
+.kj-wdots .kj-more:hover { transform: none; color: var(--kh-ink) }
+
+/* Books: the table */
+.kj-table { padding: 6px 10px }
+.kj-tr { all: unset; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: minmax(0, 2.8fr) repeat(6, minmax(0, .85fr)) minmax(0, 1.3fr); align-items: center; border-bottom: 1px solid var(--kh-line); cursor: pointer; border-radius: 8px }
+.kj-tr:last-child { border-bottom: none }
+.kj-tr:not(.kj-th):hover { background: var(--kh-panel2) }
+.kj-tr:focus-visible { outline: 2px solid var(--kh-ink); outline-offset: -2px }
+.kj-tr.off { cursor: default }
+.kj-tr.off:hover { background: none }
+.kj-tr > span { padding: 9px 8px; font: 500 13px var(--kh-mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.kj-th { cursor: default }
+.kj-th button { all: unset; cursor: pointer; padding: 10px 8px; font: 500 11px var(--kh-mono); text-transform: uppercase; letter-spacing: .03em; color: var(--kh-mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.kj-th button:hover, .kj-th button[aria-sort] { color: var(--kh-ink) }
+.kj-th button:focus-visible { outline: 2px solid var(--kh-ink); outline-offset: -2px }
+.kj-tr > .kj-tb { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 10px; align-items: center; font-family: var(--kh-sans) }
+.kj-tb .kh-cov { border-radius: 3px; box-shadow: none; width: 24px }
+.kj-tb b { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block }
+.kj-tr > .kj-tp { display: grid; grid-template-columns: minmax(0, 1fr) 38px; gap: 8px; align-items: center }
+.kj-prog { display: block; height: 5px; border-radius: 9px; background: var(--kh-faint); overflow: hidden }
+.kj-prog b { display: block; height: 100%; background: var(--kh-ink); border-radius: 9px }
+.kj-tnone { padding: 18px 8px; font-size: 13.5px }
+
+/* narrower windows */
+@container (max-width: 980px) {
+  .kj-wrap { grid-template-columns: minmax(0, 1fr) }
+  .kj-left { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start }
+}
+@container (max-width: 760px) {
+  .kj-left { grid-template-columns: minmax(0, 1fr) }
+  .kj-notes { grid-template-columns: minmax(0, 1fr) }
+  .kj-tr { grid-template-columns: minmax(0, 2.4fr) repeat(2, minmax(0, 1fr)) minmax(0, 1.3fr) }
+  .kj-tr > :nth-child(4), .kj-tr > :nth-child(5), .kj-tr > :nth-child(6), .kj-tr > :nth-child(7) { display: none }
+}

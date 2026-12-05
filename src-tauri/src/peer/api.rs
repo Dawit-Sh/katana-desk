@@ -10,7 +10,7 @@ use super::{changed, desk_id, desk_name, peer, PROTOCOL};
 use crate::db;
 use crate::grimmory::place::{Decision, ServerPlace, PENDING_MARGIN_MS};
 use crate::grimmory::{conn_of, marks_sync, sync};
-use crate::{highlights, marks};
+use crate::{highlights, marks, notes};
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 use std::io::Read;
@@ -67,6 +67,10 @@ impl Ask<'_> {
     /// A number from the query (`?since=12&after=3`).
     fn num(&self, key: &str) -> Option<i64> {
         self.query.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| *k == key).and_then(|(_, v)| v.parse().ok()))
+    }
+    /// A word from the query (`?period=month`).
+    fn query_value(&self, key: &str) -> Option<String> {
+        self.query.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| *k == key).map(|(_, v)| v.to_string()))
     }
 }
 
@@ -174,9 +178,11 @@ fn route(app: &AppHandle, method: &str, path: &str, ask: &Ask) -> Reply {
         return sync_said(app, &device, &v);
     }
     let reply = route_paired(app, method, &segs, &v, ask, &device);
-    // reading from here (the list, covers, pages, a chapter's bytes, waiting for changes, Home's figures) isn't a sync
+    // reading from here (the list, covers, pages, a chapter's bytes, waiting for changes, Home's figures, the
+    // notes and the journal) isn't a sync
     let reading = ask.stream
-        || matches!(segs.as_slice(), ["katana-sync", "v1", "library" | "changes" | "dashboard"] | ["katana-sync", "v1", "books", ..]);
+        || matches!(segs.as_slice(), ["katana-sync", "v1", "library" | "changes" | "dashboard" | "journal"] | ["katana-sync", "v1", "books", ..])
+        || (method == "GET" && matches!(segs.as_slice(), ["katana-sync", "v1", "notes", ..]));
     if (200..300).contains(&reply.status) && !reading {
         super::touched(app, &device, Kind::of(method, &segs));
     }
@@ -208,6 +214,15 @@ fn route_paired(app: &AppHandle, method: &str, segs: &[&str], v: &Value, ask: &A
         ("GET", ["katana-sync", "v1", "reading-sessions"]) => own_reading(app),
         ("GET", ["katana-sync", "v1", "library"]) => library(app, ask),
         ("GET", ["katana-sync", "v1", "dashboard"]) => dashboard_reply(&conn_of(app), ask.if_none_match, db::now()),
+        ("GET", ["katana-sync", "v1", "notes"]) => notes_since(&conn_of(app), ask.num("since").unwrap_or(0).max(0)),
+        ("PUT", ["katana-sync", "v1", "notes", uuid]) => change_note(app, uuid, v),
+        ("GET", ["katana-sync", "v1", "notes", uuid, "peek"]) => peek_note(app, uuid),
+        ("GET", ["katana-sync", "v1", "journal"]) => journal_reply(
+            &conn_of(app),
+            ask.num("days").unwrap_or(28),
+            ask.query_value("period").as_deref().unwrap_or("month"),
+            db::now(),
+        ),
         ("GET", ["katana-sync", "v1", "changes"]) => ok(super::library::changes(
             app,
             ask.num("since").unwrap_or(0),
@@ -268,7 +283,19 @@ pub fn dashboard_reply(conn: &rusqlite::Connection, if_none_match: Option<&str>,
         Err(e) => return fail(500, &e.to_string()),
     };
     v["at"] = json!(0);
+    // a phone's last call moves its "last seen" every time: that alone isn't a change to Home
+    let seen: Vec<Value> = v["devices"].as_array().map(|d| d.iter().map(|x| x["lastSeenAt"].clone()).collect()).unwrap_or_default();
+    if let Some(d) = v["devices"].as_array_mut() {
+        for x in d.iter_mut() {
+            x["lastSeenAt"] = json!(0);
+        }
+    }
     let digest = <sha2::Sha256 as sha2::Digest>::digest(v.to_string().as_bytes());
+    if let Some(d) = v["devices"].as_array_mut() {
+        for (x, at) in d.iter_mut().zip(seen) {
+            x["lastSeenAt"] = at;
+        }
+    }
     let tag = format!("\"d{}\"", digest[..12].iter().map(|b| format!("{b:02x}")).collect::<String>());
     if if_none_match.map(str::trim) == Some(tag.as_str()) {
         return Reply { status: 304, body: Some(Body::NotModified(tag)) };
@@ -325,6 +352,15 @@ fn content(app: &AppHandle, id: i64, ask: &Ask) -> Reply {
     if missing {
         let why = crate::unreadable::why_unreadable(&path);
         return fail(404, why.as_deref().unwrap_or("That book's file isn't on this PC"));
+    }
+    // a phone bringing the book over (the whole file, or a download from its first byte) of a file whose own download
+    // never finished, or that is empty or locked, gets the reason the reader shows, not a broken copy it can't open
+    // (a file that isn't there at all keeps the 404 below, with its words)
+    let there = std::fs::metadata(&path).map_or(false, |m| m.is_file());
+    if there && ask.range.map_or(true, |r| r.trim().starts_with("bytes=0-")) {
+        if let Some(words) = crate::unreadable::why_unreadable(&path) {
+            return fail(422, &words);
+        }
     }
     match super::books::file_answer(&path, &format.to_ascii_lowercase(), ask.range, ask.if_range) {
         Ok(f) => Reply { status: f.status, body: Some(Body::File(f)) },
@@ -393,7 +429,7 @@ fn hello(app: &AppHandle) -> Reply {
         // a code is showing on this PC's screen now
         "pairing": pairing,
         // what this PC serves besides protocol 1's (a phone checks these, not the version number)
-        "features": ["library", "covers", "pages", "changes", "stream", "dashboard"],
+        "features": ["library", "covers", "pages", "changes", "stream", "dashboard", "notes", "journal"],
         // every address this PC answers on: the home network's, and Tailscale's for away from home
         "addresses": super::net::addresses(),
     }))
@@ -462,7 +498,7 @@ pub fn iso(ms: i64) -> Option<String> {
 }
 
 fn is_comic(format: &str) -> bool {
-    matches!(format, "cbz" | "cbr")
+    crate::meta::is_comic(format)
 }
 
 fn paged(format: &str) -> bool {
@@ -845,6 +881,7 @@ fn reset(app: &AppHandle, v: &Value) -> Reply {
 fn hl_json(h: &highlights::Highlight) -> Value {
     json!({
         "id": h.id,
+        "uuid": h.uuid,
         "bookId": h.book_id,
         "cfi": h.cfi,
         "text": h.text,
@@ -854,7 +891,146 @@ fn hl_json(h: &highlights::Highlight) -> Value {
         "chapterTitle": h.chapter,
         "createdAt": iso(h.created_at),
         "updatedAt": iso(h.updated_at),
+        "kind": h.kind,
+        "tags": h.tags,
+        "reviewAt": h.review_at,
+        "reviewOut": h.review_out,
     })
+}
+
+/// A note with no passage, answered from the annotations route in the same shape as `hl_json`
+/// (ISO times, `chapterTitle`), so a phone that reads annotations can read it.
+fn note_annot_json(n: &notes::Note) -> Value {
+    json!({
+        "id": n.id,
+        "uuid": n.uuid,
+        "bookId": n.book_id,
+        "cfi": n.cfi,
+        "text": n.text,
+        "color": marks_sync::color_hex(&n.color),
+        "style": n.style,
+        "note": n.note,
+        "chapterTitle": n.chapter,
+        "createdAt": iso(n.created_at),
+        "updatedAt": iso(n.updated_at),
+        "kind": n.kind,
+        "tags": n.tags,
+        "reviewAt": n.review_at,
+        "reviewOut": n.review_out,
+    })
+}
+
+/// A card for a phone (`/katana-sync/v1/notes`): times in ms.
+pub fn note_json(n: &notes::Note) -> Value {
+    json!({
+        "id": n.id,
+        "uuid": n.uuid,
+        "bookId": n.book_id,
+        "bookTitle": n.book_title,
+        "bookAuthor": n.book_author,
+        "kind": n.kind,
+        "tags": n.tags,
+        "text": n.text,
+        "note": n.note,
+        "chapter": n.chapter,
+        "page": n.page,
+        "fraction": n.fraction,
+        "cfi": n.cfi,
+        "color": marks_sync::color_hex(&n.color),
+        "style": n.style,
+        "createdAt": n.created_at,
+        "updatedAt": n.updated_at,
+        "reviewAt": n.review_at,
+        "reviewOut": n.review_out,
+    })
+}
+
+fn tags_in(v: &Value) -> Option<notes::TagsIn> {
+    match v.get("tags") {
+        Some(Value::Array(a)) => Some(notes::TagsIn::List(a.iter().filter_map(|x| x.as_str().map(String::from)).collect())),
+        Some(Value::String(s)) => Some(notes::TagsIn::Text(s.clone())),
+        _ => None,
+    }
+}
+
+/// `reviewAt`: a number (ms) sets it, null clears it, missing leaves it.
+fn review_in(v: &Value) -> (Option<Option<i64>>, Option<bool>) {
+    let at = match v.get("reviewAt") {
+        Some(Value::Null) => Some(None),
+        Some(x) => x.as_i64().or_else(|| x.as_f64().map(|f| f as i64)).map(Some),
+        None => None,
+    };
+    (at, v.get("reviewOut").and_then(|x| x.as_bool()))
+}
+
+/// `GET /katana-sync/v1/notes?since=ms`: the cards changed since then, the ones removed, and his kinds.
+pub fn notes_since(conn: &rusqlite::Connection, since: i64) -> Reply {
+    let at = db::now();
+    match notes::changed_since(conn, since) {
+        Ok((list, gone)) => ok(json!({
+            "at": at,
+            "notes": list.iter().map(note_json).collect::<Vec<_>>(),
+            "gone": gone,
+            "kinds": notes::kinds(conn),
+        })),
+        Err(e) => fail(500, &e.to_string()),
+    }
+}
+
+/// `PUT /katana-sync/v1/notes/{uuid}` {kind?, tags?, note?, reviewAt?, reviewOut?}
+fn change_note(app: &AppHandle, uuid: &str, v: &Value) -> Reply {
+    let saved = change_note_in(&conn_of(app), uuid, v);
+    match saved {
+        Ok(n) => {
+            marks_changed(app, n.book_id);
+            let _ = app.emit("notes-changed", n.book_id);
+            ok(note_json(&n))
+        }
+        Err(r) => r,
+    }
+}
+
+pub fn change_note_in(conn: &rusqlite::Connection, uuid: &str, v: &Value) -> Result<notes::Note, Reply> {
+    let Some(n) = notes::by_uuid(conn, uuid).ok().flatten() else { return Err(fail(404, "No such note")) };
+    let note = match v.get("note") {
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(Value::Null) => Some(String::new()),
+        _ => None,
+    };
+    notes::update(conn, n.id, v.get("kind").and_then(|x| x.as_str()), tags_in(v).as_ref(), note.as_deref()).map_err(|e| fail(400, &e))?;
+    let (at, out) = review_in(v);
+    notes::set_review(conn, n.id, at, out).map_err(|e| fail(500, &e.to_string()))?;
+    notes::get(conn, n.id).ok().flatten().ok_or_else(|| fail(404, "No such note"))
+}
+
+/// `GET /katana-sync/v1/notes/{uuid}/peek`: the passage in its paragraph (the book is read without the database held).
+fn peek_note(app: &AppHandle, uuid: &str) -> Reply {
+    let ask = peek_ask_of(&conn_of(app), uuid);
+    peek_reply(ask)
+}
+
+pub fn peek_ask_of(conn: &rusqlite::Connection, uuid: &str) -> Option<notes::PeekAsk> {
+    let n = notes::by_uuid(conn, uuid).ok().flatten()?;
+    notes::peek_ask(conn, n.id).ok().flatten()
+}
+
+pub fn peek_reply(ask: Option<notes::PeekAsk>) -> Reply {
+    match ask {
+        Some(a) => ok(serde_json::to_value(notes::peek(&a)).unwrap_or(Value::Null)),
+        None => fail(404, "No such note"),
+    }
+}
+
+/// `GET /katana-sync/v1/journal?days=28&period=month`: the Journal's days and its Books table.
+pub fn journal_reply(conn: &rusqlite::Connection, days: i64, period: &str, now: i64) -> Reply {
+    let today = chrono::Local::now().date_naive();
+    let period = if matches!(period, "week" | "month" | "year" | "all") { period } else { "month" };
+    let d = crate::journal::days(conn, today, days, now);
+    let b = crate::journal::book_rows(conn, today, period);
+    match (d, b) {
+        (Ok(d), Ok(b)) => ok(json!({ "at": now, "days": d, "period": period, "books": b })),
+        (Err(e), _) | (_, Err(e)) => fail(500, &e.to_string()),
+    }
 }
 
 fn book_exists(app: &AppHandle, id: i64) -> bool {
@@ -886,12 +1062,55 @@ fn live_mark(app: &AppHandle, table: &str, id: i64) -> Option<i64> {
 
 fn add_highlight(app: &AppHandle, v: &Value) -> Reply {
     let Some(book_id) = v.get("bookId").and_then(|x| x.as_i64()) else { return fail(400, "bookId is needed") };
-    let Some(cfi) = text(v, "cfi") else { return fail(400, "cfi is needed") };
     if !book_exists(app, book_id) {
         return fail(404, "No such book");
     }
+    let kind = text(v, "kind");
+    if let Some(k) = kind.as_deref() {
+        if !notes::kinds(&conn_of(app)).iter().any(|x| x.id == k) {
+            return fail(400, &format!("There's no kind \"{k}\"."));
+        }
+    }
+    let tags = tags_in(v);
+    let uuid = text(v, "uuid");
+    // no words from the book: a note with no passage, at a place (stays off Grimmory)
+    if v.get("text").and_then(|x| x.as_str()).unwrap_or("").trim().is_empty() {
+        let Some(note) = text(v, "note") else { return fail(400, "text or note is needed") };
+        let n = notes::NewNote {
+            book_id,
+            note,
+            kind,
+            tags,
+            cfi: text(v, "cfi"),
+            fraction: v.get("fraction").and_then(|x| x.as_f64()),
+            chapter: text(v, "chapterTitle").or_else(|| text(v, "chapter")),
+            page: text(v, "page"),
+            uuid,
+        };
+        let saved = notes::add(&conn_of(app), &n);
+        return match saved {
+            Ok(n) => {
+                let _ = app.emit("marks-changed", book_id);
+                let _ = app.emit("notes-changed", book_id);
+                ok(note_annot_json(&n))
+            }
+            Err(e) => fail(400, &e),
+        };
+    }
+    let Some(cfi) = text(v, "cfi") else { return fail(400, "cfi is needed") };
     let saved = {
         let conn = conn_of(app);
+        // a phone's copy of one this PC has (the same uuid): that one, as it is
+        if let Some(u) = uuid.as_deref() {
+            if let Some(id) = conn
+                .query_row("SELECT id FROM highlights WHERE uuid = ?1 AND deleted_at IS NULL", [u], |r| r.get::<_, i64>(0))
+                .optional()
+                .ok()
+                .flatten()
+            {
+                return highlights::get(&conn, id).ok().flatten().map_or_else(|| fail(404, "No such highlight"), |h| ok(hl_json(&h)));
+            }
+        }
         let there: bool = conn
             .query_row("SELECT 1 FROM highlights WHERE book_id = ?1 AND cfi = ?2 AND deleted_at IS NULL", params![book_id, cfi], |_| Ok(()))
             .is_ok();
@@ -913,8 +1132,20 @@ fn add_highlight(app: &AppHandle, v: &Value) -> Reply {
                 color: marks_sync::color_name(v.get("color").and_then(|x| x.as_str())),
                 style: marks_sync::style_name(v.get("style").and_then(|x| x.as_str())),
                 note: note.as_deref(),
+                kind: kind.as_deref(),
+                tags: tags.as_ref(),
             },
         )
+        .map(|h| {
+            // the phone's own id stays the card's id, so the card is one card on both
+            match uuid.as_deref() {
+                Some(u) if conn.query_row("SELECT 1 FROM highlights WHERE uuid = ?1", [u], |_| Ok(())).optional().ok().flatten().is_none() => {
+                    let _ = conn.execute("UPDATE highlights SET uuid = ?2 WHERE id = ?1 AND remote_id IS NULL", params![h.id, u]);
+                    highlights::get(&conn, h.id).ok().flatten().unwrap_or(h)
+                }
+                _ => h,
+            }
+        })
     };
     match saved {
         Ok(h) => {
@@ -937,7 +1168,13 @@ fn change_highlight(app: &AppHandle, id: i64, v: &Value) -> Reply {
             Some(Value::String(s)) => Some(s.clone()),
             _ => old.as_ref().and_then(|h| h.note.clone()),
         };
-        highlights::update(&conn, id, &color, &style, note.as_deref()).and_then(|_| highlights::get(&conn, id))
+        if let Err(e) = notes::set_kind_tags(&conn, id, v.get("kind").and_then(|x| x.as_str()), tags_in(v).as_ref()) {
+            return fail(400, &e);
+        }
+        let (at, out) = review_in(v);
+        highlights::update(&conn, id, &color, &style, note.as_deref())
+            .and_then(|_| notes::set_review(&conn, id, at, out))
+            .and_then(|_| highlights::get(&conn, id))
     };
     match saved {
         Ok(Some(h)) => {
@@ -1223,6 +1460,140 @@ mod tests {
         let moved = dashboard_reply(&conn, Some(&tag), NOW + 2000);
         assert_eq!(moved.status, 200);
         assert!(matches!(moved.body, Some(Body::Tagged { tag: ref t, .. }) if *t != tag));
+    }
+
+    fn body(r: Reply) -> Value {
+        match r.body {
+            Some(Body::Json(v)) | Some(Body::Tagged { v, .. }) => v,
+            _ => Value::Null,
+        }
+    }
+
+    fn a_book(conn: &rusqlite::Connection) {
+        conn.execute(
+            "INSERT INTO books (id, path, format, title, author, size, added_at, fraction) VALUES (1, 'D:/carol.epub', 'epub', 'A Christmas Carol', 'Dickens', 9, 1, 0.5)",
+            [],
+        )
+        .unwrap();
+    }
+
+    fn a_card(conn: &rusqlite::Connection, cfi: &str, text: &str, note: Option<&str>) -> highlights::Highlight {
+        highlights::add(
+            conn,
+            &highlights::NewHighlight {
+                book_id: 1,
+                cfi,
+                text,
+                chapter: Some("Stave One"),
+                fraction: Some(0.2),
+                page_label: None,
+                color: "yellow",
+                style: "highlight",
+                note,
+                kind: None,
+                tags: Some(&notes::TagsIn::Text("#cold".into())),
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn annotations_carry_kind_tags_and_review() {
+        let conn = temp_db();
+        a_book(&conn);
+        let h = a_card(&conn, "epubcfi(/6/4!/4/2,/1:0,/1:5)", "solitary as an oyster", Some("cold"));
+        let v = hl_json(&h);
+        assert_eq!((v["kind"].as_str(), v["tags"].clone(), v["reviewAt"].clone(), v["reviewOut"].as_bool()), (Some("idea"), json!(["cold"]), Value::Null, Some(false)));
+        assert_eq!(v["uuid"], json!(h.uuid));
+        assert_eq!(tags_in(&json!({ "tags": ["#A", "b"] })).map(|t| notes::norm_tags(&t)).as_deref(), Some("a b"));
+        assert_eq!(review_in(&json!({ "reviewAt": null })), (Some(None), None));
+        assert_eq!(review_in(&json!({ "reviewAt": 5, "reviewOut": true })), (Some(Some(5)), Some(true)));
+        assert_eq!(review_in(&json!({})), (None, None));
+    }
+
+    #[test]
+    fn own_note_answers_in_the_annotations_shape() {
+        let conn = temp_db();
+        a_book(&conn);
+        let own = notes::add(&conn, &notes::NewNote { book_id: 1, note: "My thought".into(), chapter: Some("I".into()), uuid: Some("phone-2".into()), ..Default::default() }).unwrap();
+        let v = note_annot_json(&own);
+        // ISO text times and chapterTitle, like hl_json, so phones that read annotations can read it
+        assert!(v["createdAt"].is_string() && v["updatedAt"].is_string(), "{v}");
+        assert_eq!((v["chapterTitle"].as_str(), v["uuid"].as_str(), v["text"].as_str(), v["note"].as_str()), (Some("I"), Some("phone-2"), Some(""), Some("My thought")));
+        let a: std::collections::BTreeSet<String> = v.as_object().unwrap().keys().cloned().collect();
+        let h = a_card(&conn, "epubcfi(/6/4!/4/2,/1:0,/1:5)", "solitary as an oyster", None);
+        let b: std::collections::BTreeSet<String> = hl_json(&h).as_object().unwrap().keys().cloned().collect();
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn notes_since_then_changed_and_gone() {
+        let conn = temp_db();
+        a_book(&conn);
+        let a = a_card(&conn, "epubcfi(/6/4!/4/2,/1:0,/1:5)", "solitary as an oyster", None);
+        let b = a_card(&conn, "epubcfi(/6/4!/4/4,/1:0,/1:5)", "bah", None);
+        let own = notes::add(&conn, &notes::NewNote { book_id: 1, note: "My thought".into(), uuid: Some("phone-1".into()), ..Default::default() }).unwrap();
+        let first = body(notes_since(&conn, 0));
+        assert_eq!(first["notes"].as_array().unwrap().len(), 3);
+        assert_eq!(first["gone"], json!([]));
+        assert_eq!(first["kinds"].as_array().unwrap().len(), 6);
+        let n = first["notes"].as_array().unwrap().iter().find(|n| n["uuid"] == "phone-1").unwrap().clone();
+        let keys: std::collections::BTreeSet<String> = n.as_object().unwrap().keys().cloned().collect();
+        for k in ["uuid", "bookId", "kind", "tags", "text", "note", "chapter", "page", "fraction", "cfi", "createdAt", "updatedAt", "reviewAt", "reviewOut"] {
+            assert!(keys.contains(k), "{k}");
+        }
+        assert_eq!((n["text"].as_str(), n["note"].as_str(), n["kind"].as_str()), (Some(""), Some("My thought"), Some("idea")));
+        let at = first["at"].as_i64().unwrap();
+        // nothing since: nothing (the 2 s overlap aside, the cards are put in the past)
+        conn.execute("UPDATE highlights SET created_at = 1, updated_at = 1, changed_at = 0", []).unwrap();
+        assert_eq!(body(notes_since(&conn, at))["notes"], json!([]));
+        // a change and a removal
+        let changed = change_note_in(&conn, &a.uuid, &json!({ "kind": "q", "tags": "#why #cold", "reviewAt": 77, "reviewOut": false })).ok().unwrap();
+        assert_eq!((changed.kind.as_str(), changed.tags.clone(), changed.review_at), ("q", vec!["why".to_string(), "cold".to_string()], Some(77)));
+        highlights::remove(&conn, b.id).unwrap();
+        let next = body(notes_since(&conn, at));
+        assert_eq!(next["notes"].as_array().unwrap().iter().map(|n| n["uuid"].clone()).collect::<Vec<_>>(), vec![json!(a.uuid)]);
+        assert_eq!(next["gone"], json!([b.uuid]));
+        // his note, then Let it go
+        let n2 = change_note_in(&conn, &own.uuid, &json!({ "note": "Changed my mind", "reviewOut": true })).ok().unwrap();
+        assert_eq!((n2.note.as_deref(), n2.review_out), (Some("Changed my mind"), true));
+        // a kind he doesn't have, a card that isn't there
+        assert_eq!(change_note_in(&conn, &a.uuid, &json!({ "kind": "zzz" })).err().map(|r| r.status), Some(400));
+        assert_eq!(change_note_in(&conn, "nope", &json!({})).err().map(|r| r.status), Some(404));
+        // the peek of a card whose book file isn't there: the passage alone; an unknown card: 404
+        let p = body(peek_reply(peek_ask_of(&conn, &a.uuid)));
+        assert_eq!((p["para"].as_str(), p["hidden"].as_bool(), p["chapter"].as_str()), (Some("solitary as an oyster"), Some(false), Some("Stave One")));
+        assert_eq!(peek_reply(peek_ask_of(&conn, "nope")).status, 404);
+    }
+
+    #[test]
+    fn the_journal_answer_has_its_shape() {
+        let conn = temp_db();
+        a_book(&conn);
+        let v = body(journal_reply(&conn, 28, "nonsense", NOW));
+        assert_eq!(v["days"].as_array().unwrap().len(), 28);
+        assert_eq!(v["period"], "month");
+        let keys: std::collections::BTreeSet<String> = v["days"][0].as_object().unwrap().keys().cloned().collect();
+        let want: std::collections::BTreeSet<String> = [
+            "day", "seconds", "pcSeconds", "deviceSeconds", "pages", "sittings", "books", "notes", "noteUuids", "kept", "highlights", "words",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(keys, want);
+        assert_eq!(v["books"], json!([]));
+        assert_eq!(body(journal_reply(&conn, 9999, "all", NOW))["days"].as_array().unwrap().len(), 400);
+    }
+
+    #[test]
+    fn a_phones_last_call_alone_keeps_homes_tag() {
+        let conn = temp_db();
+        let token = pair::new_token();
+        pair::add_device(&conn, "dev-1", "Galaxy", &token, NOW).unwrap();
+        let Some(Body::Tagged { v, tag }) = dashboard_reply(&conn, None, NOW).body else { panic!("tagged") };
+        assert_eq!(v["devices"][1]["name"], "Galaxy");
+        paired(&conn, Some(&format!("Bearer {token}")), NOW + 500).unwrap();
+        assert_eq!(dashboard_reply(&conn, Some(&tag), NOW + 1000).status, 304);
     }
 
     #[test]

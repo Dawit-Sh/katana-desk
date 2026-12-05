@@ -31,7 +31,7 @@ type Cand = {
 };
 type Frame = { z: number; x: number; y: number };
 
-const PAGE = new Set(["pdf", "djvu", "cbz", "cbr"]);
+const PAGE = new Set(["pdf", "djvu", "cbz", "cbr", "cbt", "cb7"]);
 
 /** Bytes to a picture the page can draw (and later put on a canvas without tainting it). */
 async function toUrl(bytes: ArrayBuffer | Blob): Promise<{ url: string; w: number; h: number }> {

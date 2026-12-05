@@ -161,13 +161,17 @@ export const gFormat = (b: { fileType: string | null; fileName: string | null })
   if (b.fileType === "CBX") return ext && ext.length <= 4 ? ext : "CBZ";
   return b.fileType ?? ext ?? "";
 };
-export const gReadable = (b: { fileType: string | null; fileName: string | null }) =>
-  G_READABLE.has((b.fileType ?? "").toUpperCase()) && gFormat(b) !== "CBR" && gFormat(b) !== "CB7";
+// round 3: the Desk downloads and opens Grimmory's CBX comics of every kind (.cbz, .cbr, .cbt, .cb7)
+export const gReadable = (b: { fileType: string | null; fileName: string | null }) => G_READABLE.has((b.fileType ?? "").toUpperCase());
 
-/** Formats the reader opens in this version (foliate-js). PDF and DjVu come in milestone 6. */
-export const READABLE = new Set(["epub", "mobi", "azw3", "azw", "fb2", "fbz", "cbz", "cbr", "pdf", "djvu"]);
+/** Formats the reader opens in this version (foliate-js, and the page view for PDF, DjVu and comics). */
+export const READABLE = new Set(["epub", "mobi", "azw3", "azw", "fb2", "fbz", "cbz", "cbr", "cbt", "cb7", "pdf", "djvu"]);
 
-export const BOOK_EXTENSIONS = ["epub", "mobi", "azw3", "azw", "fb2", "fbz", "zip", "cbz", "cbr", "pdf", "djvu", "djv"];
+/** Comics: pictures as pages (round 3 adds .cbt, a TAR, and .cb7, a 7z). */
+export const COMIC_FORMATS = new Set(["cbz", "cbr", "cbt", "cb7"]);
+
+// .prc: a Mobipocket book inside opens as MOBI (an old PalmDOC .prc stays unreadable, the Desk says so)
+export const BOOK_EXTENSIONS = ["epub", "mobi", "azw3", "azw", "prc", "fb2", "fbz", "zip", "cbz", "cbr", "cbt", "cb7", "pdf", "djvu", "djv"];
 
 // ---------- milestone 7 ----------
 

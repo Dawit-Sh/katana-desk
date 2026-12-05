@@ -462,7 +462,7 @@ impl Kind {
         match format {
             "epub" => Some(Kind::Epub),
             "pdf" => Some(Kind::Pdf),
-            "cbz" | "cbr" => Some(Kind::Comic),
+            "cbz" | "cbr" | "cbt" | "cb7" => Some(Kind::Comic),
             _ => None,
         }
     }
@@ -713,7 +713,7 @@ fn local_hls(app: &AppHandle, book_id: i64) -> Vec<LocalHl> {
     let conn = conn_of(app);
     let Ok(mut st) = conn.prepare(
         "SELECT id, cfi, text, color, style, note, updated_at, deleted_at IS NOT NULL, remote_id, remote_seen, sync_state
-         FROM highlights WHERE book_id = ?1",
+         FROM highlights WHERE book_id = ?1 AND sync_state <> 'own'",
     ) else {
         return vec![];
     };
@@ -1177,7 +1177,7 @@ pub async fn push_all(app: &AppHandle) {
     let ids: Vec<i64> = {
         let conn = conn_of(app);
         let Ok(mut st) = conn.prepare(
-            "SELECT DISTINCT b.id FROM books b WHERE b.grimmory_id IS NOT NULL AND b.format IN ('epub', 'pdf', 'cbz', 'cbr') AND b.missing = 0 AND (
+            "SELECT DISTINCT b.id FROM books b WHERE b.grimmory_id IS NOT NULL AND b.format IN ('epub', 'pdf', 'cbz', 'cbr', 'cbt', 'cb7') AND b.missing = 0 AND (
                 (b.format = 'epub' AND EXISTS (SELECT 1 FROM highlights h WHERE h.book_id = b.id AND h.sync_state IN ('local', 'dirty', 'deleted')))
                 OR EXISTS (SELECT 1 FROM bookmarks m WHERE m.book_id = b.id AND m.sync_state IN ('local', 'dirty', 'deleted')))",
         ) else {
@@ -1232,7 +1232,7 @@ pub async fn after_library_sync(app: &AppHandle) {
         .collect();
     let books: Vec<i64> = {
         let conn = conn_of(app);
-        let Ok(mut st) = conn.prepare("SELECT id, grimmory_id FROM books WHERE grimmory_id IS NOT NULL AND format IN ('epub', 'pdf', 'cbz', 'cbr') AND missing = 0") else {
+        let Ok(mut st) = conn.prepare("SELECT id, grimmory_id FROM books WHERE grimmory_id IS NOT NULL AND format IN ('epub', 'pdf', 'cbz', 'cbr', 'cbt', 'cb7') AND missing = 0") else {
             return;
         };
         let rows = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)));

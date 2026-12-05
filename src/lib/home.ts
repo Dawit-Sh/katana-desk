@@ -64,8 +64,10 @@ export type HomeDash = {
   upNext: HomeItem[];
   topWeek: TopBook[];
   finished: { year: number; month: number; week: number };
-  library: { books: number; bytes: number; authors: number; gone: number; formats: [string, number, number][] };
-  kept: { highlights: number; words: number; notes: number };
+  /** `kinds` (round 2): [kind ("Fiction", "Non-fiction", "Unsorted", "Comics"), books, bytes], for the pie's Books */
+  library: { books: number; bytes: number; authors: number; gone: number; formats: [string, number, number][]; kinds?: [string, number, number][]; kindsPending?: number };
+  /** `latest` (round 3): the last three things kept, his own words only (a note, or "word · meaning") */
+  kept: { highlights: number; words: number; notes: number; latest?: KeptItem[] };
   /** the 14 days ending today, oldest first: [day, 24 x seconds by hour] */
   twoWeekHours: [string, number[]][];
   /** the last 7 days, oldest first, with their sittings */
@@ -77,7 +79,14 @@ export type HomeDash = {
   libraryPath: string | null;
   /** the 8 books added last, newest first */
   recentlyAdded: HomeAdded[];
+  /** (round 2) this PC and the devices linked to it */
+  devices?: HomeDevice[];
+  /** (round 2) the last 7 days, oldest first: [day, seconds], for the goal card */
+  goalDays?: [string, number][];
 };
+/** Something kept lately: a note (his words; `kind` its kind) or a word ("word · meaning"). */
+export type KeptItem = { type: "note" | "word"; id: number; kind: string | null; text: string; bookId: number | null; chapter: string | null };
+export type HomeDevice = { id: string; name: string; kind: "pc" | "phone"; lastSeenAt: number | null; online: boolean };
 
 export type Layout = "overview" | "shelf" | "stats";
 export type Colour = "lime" | "ocean" | "rose" | "ember" | "violet" | "mono";
@@ -557,3 +566,121 @@ export function emptyHome(today: string): HomeDash {
 
 /** Whether anything at all was read (else the cards say how to start). */
 export const anyReading = (h: HomeDash) => h.year.days.length > 0 || h.week.seconds > 0 || h.todayDetail.seconds > 0;
+
+// ---------- round 2: the goal card's last seven days ----------
+
+export type GoalWeek = {
+  /** the last 7 days, oldest first (today last): [day, minutes] */
+  days: [string, number][];
+  met: number;
+  /** days in a row the goal was met, up to today (today counts once it's met) */
+  streak: number;
+  /** minutes a day over the 7 */
+  avg: number;
+  /** today's minutes, and the minutes left to the goal */
+  read: number;
+  left: number;
+  /** pages a minute lately (this week's), null when not known */
+  pace: number | null;
+};
+export function goalWeek(h: HomeDash, goal: number): GoalWeek {
+  const year = new Map(h.year.days);
+  const gd = new Map(h.goalDays ?? []);
+  const read = Math.round(h.goal.todaySeconds / 60);
+  const secsOn = (d: string) => (d === h.today ? h.goal.todaySeconds : gd.get(d) ?? year.get(d) ?? 0);
+  const days = Array.from({ length: 7 }, (_, i) => {
+    const d = addDays(h.today, i - 6);
+    return [d, Math.round(secsOn(d) / 60)] as [string, number];
+  });
+  const met = days.filter(([, m]) => m >= goal).length;
+  // the streak looks back as far as the year goes, not only the seven days
+  let streak = read >= goal ? 1 : 0;
+  for (let d = addDays(h.today, -1), n = 0; n < 400 && Math.round(secsOn(d) / 60) >= goal; d = addDays(d, -1), n++) streak++;
+  const avg = Math.round(days.reduce((s, [, m]) => s + m, 0) / 7);
+  const pace = h.week.seconds > 600 && h.week.pages > 0 ? h.week.pages / (h.week.seconds / 60) : null;
+  return { days, met, streak, avg, read, left: Math.max(0, goal - read), pace };
+}
+
+// ---------- round 3: PC and phone, each day (or each month) ----------
+
+/** This week's sittings on the PC and on the phone (board split(): "14 · 9"), counted from the last 7 days' sittings
+ *  since Monday, which home.rs makes from the same list as week.sittings. null for the month and the year (the
+ *  contract keeps only their totals) or when the two don't add up. */
+export function sittingSplit(h: HomeDash, per: Period): [number, number] | null {
+  const mon = h.week.days[0]?.[0];
+  if (per !== "week" || !mon) return null;
+  let pc = 0, dev = 0;
+  for (const [d, list] of h.weekSittings) if (d >= mon) for (const s of list) s[2] === "device" ? dev++ : pc++;
+  return pc + dev === h.week.sittings && pc + dev > 0 ? [pc, dev] : null;
+}
+
+export type MixBar = { label: string; full: string; pc: number; dev: number; future: boolean };
+/** The mix bars under the PC and phone card: this week's days, or the last 30 days (the year keeps no split by month). */
+export function mixBars(h: HomeDash, per: Period): { bars: MixBar[]; each: string } {
+  if (per === "week") {
+    return {
+      each: "each day",
+      bars: h.week.days.map(([d, pc, dev]) => ({ label: dayShort(d).slice(0, 3), full: dayLabel(d), pc, dev, future: d > h.today })),
+    };
+  }
+  return {
+    each: "each day",
+    bars: h.recentDays.map(([d, pc, dev]) => ({ label: String(parseDay(d).getDate()) + " " + MONTHS[parseDay(d).getMonth()], full: dayLabel(d), pc, dev, future: d > h.today })),
+  };
+}
+/** A bar's tooltip: "Tue 1 Dec · 70% PC, 30% phone", "… · nothing read", "… · not yet". */
+export function mixTip(b: MixBar): string {
+  const t = b.pc + b.dev;
+  if (!t) return `${b.full} · ${b.future ? "not yet" : "nothing read"}`;
+  const a = Math.round((b.pc / t) * 100);
+  return `${b.full} · ${a}% PC, ${100 - a}% phone`;
+}
+
+// ---------- round 2: the pie's Books: how many books of each kind ----------
+
+const KIND_ORDER = ["Fiction", "Non-fiction", "Comics", "Unsorted"];
+const KIND_NOUN: Record<string, [string, string]> = {
+  Fiction: ["fiction book", "fiction books"],
+  "Non-fiction": ["non-fiction book", "non-fiction books"],
+  Comics: ["comic or manga", "comics and manga"],
+  Unsorted: ["book with no subject", "books with no subject in the file or in Project Gutenberg's catalog"],
+};
+export type KindPart = LibPart & { fill: number };
+/** The kinds by count, biggest first; Unsorted always takes the faintest colour. */
+export function kindParts(kinds: [string, number, number][] | undefined): KindPart[] {
+  const k = (kinds ?? []).filter(([, c]) => c > 0);
+  const total = k.reduce((s, x) => s + x[1], 0);
+  if (!total) return [];
+  const sorted = k.slice().sort((a, b) => b[1] - a[1] || KIND_ORDER.indexOf(a[0]) - KIND_ORDER.indexOf(b[0]));
+  let next = 0;
+  return sorted.map(([n, c, b]) => {
+    const noun = KIND_NOUN[n] ?? [n.toLowerCase(), n.toLowerCase()];
+    return { name: n, bytes: b, count: c, share: c / total, detail: fmtInt(c), tip: `${fmtInt(c)} ${c === 1 ? noun[0] : noun[1]}`, fill: n === "Unsorted" ? 3 : next++ };
+  });
+}
+
+// ---------- round 3: what was kept lately ----------
+
+/** A chapter short enough to show on Home ("ch. VII", "Prologue 4"); a long chapter title stays out (no spoilers). */
+export function chapterTag(ch: string | null): string | null {
+  const c = ch?.trim() ?? "";
+  if (!c) return null;
+  const m = /^(?:chapter|ch\.?)\s+([0-9]+|[ivxlcdm]+)\b\.?$/i.exec(c);
+  if (m) return `ch. ${/^\d+$/.test(m[1]) ? m[1] : m[1].toUpperCase()}`;
+  if (/^(prologue|epilogue|part|book|section|volume|vol\.?)\s+[0-9ivxlcdm]+$/i.test(c)) return c;
+  if (/^[0-9ivxlcdm]+\.?$/i.test(c)) return `ch. ${c.replace(/\.$/, "")}`;
+  return null;
+}
+
+/**
+ * The goal card's "to go": about how many pages of the book being read the minutes left would be, at his pace in that
+ * book (its pages to go over its time left) or else at this week's pace; never more than the pages it has left.
+ */
+export function goalPages(c: Pick<HomeContinue, "page" | "pages" | "secsLeft"> | null, left: number, weekPace: number | null): number | null {
+  if (!c || left <= 0) return null;
+  const toGo = c.page && c.pages ? Math.max(0, c.pages - c.page) : null;
+  const pace = toGo != null && c.secsLeft ? toGo / (c.secsLeft / 60) : weekPace;
+  if (!pace || !isFinite(pace)) return null;
+  const n = Math.max(1, Math.round(left * pace));
+  return toGo != null ? Math.min(n, toGo) : n;
+}

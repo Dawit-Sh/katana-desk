@@ -76,8 +76,8 @@ export function Dot({ c, sq }: { c: string; sq?: boolean }) {
 
 // ---------- count-ups: from zero the first time they come into view, landing on the real figure ----------
 const ease = (k: number) => 1 - Math.pow(1 - k, 3);
-export type NumFmt = "hm" | "int";
-const fmtN = (v: number, f: NumFmt) => (f === "hm" ? fmtHM(v) : fmtInt(v));
+export type NumFmt = "hm" | "int" | "d1";
+const fmtN = (v: number, f: NumFmt) => (f === "hm" ? fmtHM(v) : f === "d1" ? v.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : fmtInt(v));
 /** `value` in minutes for "hm". Remount it (a new key) to count again. */
 /** Figures that have counted up once this run (by name and period): a layout switch or a reload shows them at once. */
 const counted = new Set<string>();

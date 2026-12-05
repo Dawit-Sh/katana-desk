@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS list_books (
 );
 ";
 
-const SCHEMA_VERSION: i32 = 14;
+const SCHEMA_VERSION: i32 = 15;
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -285,6 +285,14 @@ impl Db {
             // its table, made here too so Home can read it before any device has synced), additive only
             conn.execute_batch(crate::peer::time::SCHEMA)?;
             conn.execute_batch(crate::home::SCHEMA_V14)?;
+        }
+        if version < 15 {
+            // Notes (round 3): each highlight's kind, tags and review place, the cards removed; each book's kind
+            // for Home's pie (the rest are sorted in the background, `kinds::fill_in_background`). Additive only.
+            conn.execute_batch(crate::notes::SCHEMA_V15)?;
+            conn.execute_batch(crate::kinds::SCHEMA_V15)?;
+            // .prc books that are Mobipocket inside open in the MOBI reader from now on
+            crate::meta::prc_to_mobi(&conn)?;
         }
         // Local's reading dashboard: made on every start, so it needs no schema version
         conn.execute_batch(crate::dashboard::SCHEMA)?;

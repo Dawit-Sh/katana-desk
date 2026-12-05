@@ -125,6 +125,11 @@ const Legend = () => (
   </div>
 );
 const chipName = (t: string) => short(t.replace(/^The Complete /, ""), 24);
+/** The web's reach in the card: as far as the card's drawing area allows (review round 2: the web drew 290 of 420
+ *  units high and left a band above the legend). The words stand ~57 units out on either side of the ring, so the
+ *  width keeps 130 for them; never smaller than the layout's own R. The web reaches ~13 units further up than down,
+ *  so its centre sits 8 lower. */
+const fillR = (w: number, h: number, R?: number) => Math.max(R ?? Math.min(w, h) * 0.36, Math.min((h - 28) / 2, (w - 130) / 2));
 
 export function WwCard({ books, cur, setCur, w = 420, h = 270, R, cw = 40, chips = 3 }: { books: WBook[]; cur: number | null; setCur: (id: number) => void; w?: number; h?: number; R?: number; cw?: number; chips?: number }) {
   const { acts } = useHomeCtx();
@@ -160,7 +165,7 @@ export function WwCard({ books, cur, setCur, w = 420, h = 270, R, cw = 40, chips
         {books.length > chips && <button type="button" className="kh-bchip" onClick={() => acts.web(b.bookId)}>+{books.length - chips} more</button>}
       </div>
       <svg className="kh-ww" viewBox={`0 0 ${w} ${h}`} role="img" aria-label={`Word web for ${b.title}`}>
-        <Dandelion b={b} o={{ cx: w / 2, cy: h / 2, cw, R: R ?? Math.min(w, h) * 0.36, f: 1, sel: null, anim: false, label: false, max: 18, onWord: (x) => acts.web(b.bookId, x.id), onHub: (x) => acts.sheet(x.bookId) }} />
+        <Dandelion b={b} o={{ cx: w / 2, cy: h / 2 + 8, cw, R: fillR(w, h, R), f: 1, sel: null, anim: false, label: false, max: 18, onWord: (x) => acts.web(b.bookId, x.id), onHub: (x) => acts.sheet(x.bookId) }} />
       </svg>
       <Legend />
     </Card>

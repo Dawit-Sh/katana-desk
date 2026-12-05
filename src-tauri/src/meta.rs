@@ -9,16 +9,71 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-pub const FORMATS: &[&str] = &["epub", "mobi", "prc", "azw3", "azw", "fb2", "fbz", "cbz", "cbr", "pdf", "djvu", "djv"];
+pub const FORMATS: &[&str] = &["epub", "mobi", "prc", "azw3", "azw", "fb2", "fbz", "cbz", "cbr", "cbt", "cb7", "pdf", "djvu", "djv"];
 
+/// Comic archives: page pictures in a ZIP (cbz), a RAR (cbr), a TAR (cbt) or a 7z (cb7).
+pub fn is_comic(format: &str) -> bool {
+    matches!(format, "cbz" | "cbr" | "cbt" | "cb7")
+}
+
+/// A file's format, from its name and, for the names that don't say enough (.prc, .zip), from what's inside.
+/// None = not a book Katana Desk takes.
 pub fn format_of(path: &Path) -> Option<String> {
     let name = path.file_name()?.to_string_lossy().to_lowercase();
     if name.ends_with(".fb2.zip") {
         return Some("fbz".into());
     }
     let ext = path.extension()?.to_string_lossy().to_lowercase();
-    let ext = if ext == "djv" { "djvu".to_string() } else { ext };
-    FORMATS.contains(&ext.as_str()).then_some(ext)
+    match ext.as_str() {
+        "djv" => Some("djvu".into()),
+        // a .prc is a Mobipocket book (the MOBI reader opens it) when it says so inside; an older PalmDOC .prc
+        // stays a "prc" the reader can't open
+        "prc" => Some(if is_bookmobi(path) { "mobi" } else { "prc" }.into()),
+        // a plain .zip is a book only when what's inside says which: an EPUB, a zipped FB2, or pictures (a comic)
+        "zip" => zip_format(path).map(String::from),
+        e if FORMATS.contains(&e) => Some(ext),
+        _ => None,
+    }
+}
+
+/// Version 15: the .prc books that are Mobipocket inside become "mobi" (the reader opens them as MOBI). A file not
+/// reachable now stays "prc" until it's read again. Returns how many changed.
+pub fn prc_to_mobi(conn: &rusqlite::Connection) -> rusqlite::Result<usize> {
+    let rows: Vec<(i64, String)> = {
+        let mut st = conn.prepare("SELECT id, path FROM books WHERE lower(format) = 'prc'")?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.flatten().collect()
+    };
+    let mut n = 0;
+    for (id, path) in rows {
+        if is_bookmobi(Path::new(&path)) {
+            n += conn.execute("UPDATE books SET format = 'mobi' WHERE id = ?1", [id])?;
+        }
+    }
+    Ok(n)
+}
+
+/// A Mobipocket book's mark: "BOOKMOBI" at byte 60 of the file (an old PalmDOC book says "TEXtREAd" there).
+fn is_bookmobi(path: &Path) -> bool {
+    let mut b = [0u8; 8];
+    File::open(path).and_then(|mut f| f.seek(SeekFrom::Start(60)).and_then(|_| f.read_exact(&mut b))).is_ok() && &b == b"BOOKMOBI"
+}
+
+/// What a plain .zip holds: "epub" (its `mimetype` says so) or "cbz" (pictures, and no book files beside them), else
+/// None (a bundle of books, or not a book at all). A zipped FB2 is taken only named ".fb2.zip": the reader (foliate)
+/// tells it from an EPUB by that name.
+fn zip_format(path: &Path) -> Option<&'static str> {
+    let mut z = zip::ZipArchive::new(File::open(path).ok()?).ok()?;
+    if z.index_for_name("mimetype").is_some() && zip_read(&mut z, "mimetype").is_some_and(|m| m.trim_ascii() == b"application/epub+zip") {
+        return Some("epub");
+    }
+    let names: Vec<String> = z.file_names().map(|n| n.replace('\\', "/").to_lowercase()).collect();
+    let books = [".epub", ".pdf", ".mobi", ".azw3", ".azw", ".prc", ".fb2", ".djvu", ".cbz", ".cbr", ".cbt", ".cb7", ".zip"];
+    if names.iter().any(|n| books.iter().any(|b| n.ends_with(b))) {
+        return None;
+    }
+    let pictures = names.iter().filter(|n| !n.split('/').any(|p| p == "__macosx" || p.starts_with('.')) && is_image_name(n)).count();
+    (pictures > 0).then_some("cbz")
 }
 
 #[derive(Default)]
@@ -26,15 +81,15 @@ pub struct Meta {
     pub title: Option<String>,
     pub author: Option<String>,
     pub cover: Option<Vec<u8>>,
+    /// an EPUB's package (OPF) text, for the book's kind (`kinds.rs`)
+    pub opf: Option<Vec<u8>>,
 }
 
 pub fn title_from_name(path: &Path) -> String {
     let stem = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    let stem = stem
-        .trim_end_matches(".zip")
-        .rsplit_once('.')
-        .map(|(a, _)| a.to_string())
-        .unwrap_or(stem.clone());
+    // "Book.fb2.zip" loses both endings, any other name only its last one ("Vol. 1.zip" stays "Vol. 1")
+    let base = if stem.to_lowercase().ends_with(".fb2.zip") { &stem[..stem.len() - 4] } else { stem.as_str() };
+    let stem = base.rsplit_once('.').map(|(a, _)| a.to_string()).unwrap_or(stem.clone());
     stem.replace('_', " ").trim().to_string()
 }
 
@@ -44,7 +99,7 @@ pub fn read(path: &Path, format: &str) -> Meta {
         "cbz" => cbz(path),
         "fb2" => std::fs::read(path).ok().map(|b| fb2(&b)),
         "fbz" => fbz(path),
-        "djvu" | "cbr" => Some(Meta { title: None, author: None, cover: crate::pages::cover_of(path, format) }),
+        "djvu" | "cbr" | "cbt" | "cb7" => Some(Meta { cover: crate::pages::cover_of(path, format), ..Default::default() }),
         "mobi" | "prc" | "azw3" | "azw" => std::fs::read(path).ok().and_then(|b| mobi(&b)),
         _ => None,
     };
@@ -277,9 +332,9 @@ struct Item {
     props: String,
 }
 
-fn epub(path: &Path) -> Option<Meta> {
-    let mut z = zip::ZipArchive::new(File::open(path).ok()?).ok()?;
-    let container = zip_read(&mut z, "META-INF/container.xml")?;
+/// Where an EPUB's package (OPF) is inside its zip, from META-INF/container.xml.
+fn opf_path(z: &mut zip::ZipArchive<File>) -> Option<String> {
+    let container = zip_read(z, "META-INF/container.xml")?;
     let mut opf_path = None;
     let mut rd = Reader::from_reader(container.as_slice());
     let mut buf = Vec::new();
@@ -294,7 +349,52 @@ fn epub(path: &Path) -> Option<Meta> {
         }
         buf.clear();
     }
-    let opf_path = opf_path?;
+    opf_path
+}
+
+/// An EPUB's package (OPF) text alone, without its cover.
+pub fn epub_opf(path: &Path) -> Option<Vec<u8>> {
+    let mut z = zip::ZipArchive::new(File::open(path).ok()?).ok()?;
+    let p = opf_path(&mut z)?;
+    zip_read(&mut z, &p)
+}
+
+/// An EPUB's spine, in reading order: the zip paths of its pages (for the notes' peek).
+pub fn epub_spine(z: &mut zip::ZipArchive<File>) -> Option<Vec<String>> {
+    let opf_path = opf_path(z)?;
+    let opf = zip_read(z, &opf_path)?;
+    let mut items: Vec<(String, String)> = vec![];
+    let mut order: Vec<String> = vec![];
+    let mut rd = Reader::from_reader(opf.as_slice());
+    let mut buf = Vec::new();
+    loop {
+        match rd.read_event_into(&mut buf) {
+            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => match local(e.name().as_ref()).as_str() {
+                "item" => items.push((attr(&e, "id").unwrap_or_default(), attr(&e, "href").unwrap_or_default())),
+                "itemref" => order.push(attr(&e, "idref").unwrap_or_default()),
+                _ => {}
+            },
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    Some(
+        order
+            .iter()
+            .filter_map(|id| items.iter().find(|(i, _)| i == id).map(|(_, h)| join(&opf_path, h)))
+            .collect(),
+    )
+}
+
+/// One file out of an EPUB's zip (any case), for the notes' peek.
+pub fn epub_file(z: &mut zip::ZipArchive<File>, name: &str) -> Option<Vec<u8>> {
+    zip_read(z, name)
+}
+
+fn epub(path: &Path) -> Option<Meta> {
+    let mut z = zip::ZipArchive::new(File::open(path).ok()?).ok()?;
+    let opf_path = opf_path(&mut z)?;
     let opf = zip_read(&mut z, &opf_path)?;
 
     let mut meta = Meta::default();
@@ -388,6 +488,7 @@ fn epub(path: &Path) -> Option<Meta> {
             }
         }
     }
+    meta.opf = Some(opf);
     Some(meta)
 }
 
@@ -448,7 +549,7 @@ fn cbz(path: &Path) -> Option<Meta> {
     let mut names: Vec<String> = z.file_names().filter(|n| is_image_name(n)).map(String::from).collect();
     names.sort_by_key(|n| n.to_lowercase());
     let first = names.first()?.clone();
-    Some(Meta { title: None, author: None, cover: zip_read(&mut z, &first) })
+    Some(Meta { cover: zip_read(&mut z, &first), ..Default::default() })
 }
 
 fn fbz(path: &Path) -> Option<Meta> {
@@ -601,5 +702,94 @@ mod mobi_tests {
             assert!(c > 1000, "no cover in {p}");
             assert!(image::load_from_memory(m.cover.as_ref().unwrap()).is_ok());
         }
+    }
+}
+
+#[cfg(test)]
+mod format_tests {
+    use super::*;
+    use std::io::Write;
+
+    /// A fixed folder in the temp folder, written over on each run (left there; nothing is deleted).
+    fn dir() -> std::path::PathBuf {
+        let d = std::env::temp_dir().join("katana-format-test");
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn zip_of(name: &str, files: &[(&str, &[u8])]) -> std::path::PathBuf {
+        let p = dir().join(name);
+        let mut z = zip::ZipWriter::new(File::create(&p).unwrap());
+        let o = zip::write::SimpleFileOptions::default();
+        for (n, b) in files {
+            z.start_file(*n, o).unwrap();
+            z.write_all(b).unwrap();
+        }
+        z.finish().unwrap();
+        p
+    }
+
+    fn pdb(name: &str, kind: &[u8; 8]) -> std::path::PathBuf {
+        let p = dir().join(name);
+        let mut b = vec![0u8; 100];
+        b[..9].copy_from_slice(b"Some Book");
+        b[60..68].copy_from_slice(kind);
+        std::fs::write(&p, b).unwrap();
+        p
+    }
+
+    #[test]
+    fn a_prc_is_mobi_when_it_says_bookmobi_inside() {
+        assert_eq!(format_of(&pdb("Mobi Inside.prc", b"BOOKMOBI")).as_deref(), Some("mobi"));
+        assert_eq!(format_of(&pdb("PalmDoc.PRC", b"TEXtREAd")).as_deref(), Some("prc"));
+        assert_eq!(format_of(&dir().join("not here.prc")).as_deref(), Some("prc"));
+    }
+
+    #[test]
+    fn a_plain_zip_is_a_comic_an_epub_or_nothing() {
+        let jpg: &[u8] = b"\xff\xd8\xff\xe0 not really";
+        let pics = zip_of("Some Comic v01.zip", &[("001.jpg", jpg), ("002.png", jpg), ("ComicInfo.xml", b"<x/>")]);
+        assert_eq!(format_of(&pics).as_deref(), Some("cbz"));
+        let epub = zip_of("renamed.zip", &[("mimetype", b"application/epub+zip"), ("OEBPS/a.xhtml", b"<html/>"), ("cover.jpg", jpg)]);
+        assert_eq!(format_of(&epub).as_deref(), Some("epub"));
+        // a zipped FB2 is taken only named .fb2.zip (the reader tells it from an EPUB by that name)
+        assert_eq!(format_of(&zip_of("story.zip", &[("story.fb2", b"<FictionBook/>")])), None);
+        assert_eq!(format_of(&zip_of("story.fb2.zip", &[("story.fb2", b"<FictionBook/>")])).as_deref(), Some("fbz"));
+        // books bundled together, or no pictures at all, aren't one book
+        assert_eq!(format_of(&zip_of("bundle.zip", &[("a.epub", b"x"), ("cover.jpg", jpg)])), None);
+        assert_eq!(format_of(&zip_of("fonts.zip", &[("a.ttf", b"x"), ("readme.txt", b"x")])), None);
+        assert_eq!(format_of(&zip_of("mac.zip", &[("__MACOSX/._001.jpg", jpg), (".hidden.png", jpg)])), None);
+        // not a ZIP at all
+        let fake = dir().join("fake.zip");
+        std::fs::write(&fake, b"nope").unwrap();
+        assert_eq!(format_of(&fake), None);
+    }
+
+    #[test]
+    fn comic_archives_by_name() {
+        for (n, f) in [("a.cbz", "cbz"), ("a.CBR", "cbr"), ("a.cbt", "cbt"), ("a.cb7", "cb7"), ("a.djv", "djvu")] {
+            assert_eq!(format_of(Path::new(n)).as_deref(), Some(f), "{n}");
+        }
+        assert!(["cbz", "cbr", "cbt", "cb7"].iter().all(|f| is_comic(f)));
+        assert!(!is_comic("epub") && !is_comic("pdf"));
+    }
+
+    #[test]
+    fn titles_from_names_keep_their_dots() {
+        assert_eq!(title_from_name(Path::new("Vol. 1.zip")), "Vol. 1");
+        assert_eq!(title_from_name(Path::new("Story.fb2.zip")), "Story");
+        assert_eq!(title_from_name(Path::new("My_Book.epub")), "My Book");
+    }
+
+    #[test]
+    fn version_15_makes_mobipocket_prc_books_mobi() {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE books (id INTEGER PRIMARY KEY, path TEXT NOT NULL, format TEXT NOT NULL);").unwrap();
+        let m = pdb("v15 mobi.prc", b"BOOKMOBI");
+        let p = pdb("v15 palm.prc", b"TEXtREAd");
+        c.execute("INSERT INTO books VALUES (1, ?1, 'prc'), (2, ?2, 'prc'), (3, 'C:/x.epub', 'epub')", [m.to_string_lossy(), p.to_string_lossy()]).unwrap();
+        assert_eq!(prc_to_mobi(&c).unwrap(), 1);
+        let f = |id: i64| c.query_row("SELECT format FROM books WHERE id = ?1", [id], |r| r.get::<_, String>(0)).unwrap();
+        assert_eq!((f(1).as_str(), f(2).as_str(), f(3).as_str()), ("mobi", "prc", "epub"));
     }
 }

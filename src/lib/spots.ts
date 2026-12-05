@@ -82,6 +82,7 @@ const PAGE_NAMES: Record<Spot["page"], string> = {
   lists: "Lists",
   bookmarks: "Bookmarks",
   words: "My words",
+  notes: "Notes",
   journal: "Journal",
   settings: "Settings",
 };

@@ -4,8 +4,9 @@
 import { useState } from "react";
 import { compare as cfiCompare } from "foliate-js/epubcfi.js";
 import { fmtWhen } from "../lib/format";
-import { hexOf, placeLabel, styleName, type Bookmark, type Highlight } from "./marks";
+import { hexOf, isOwnNote, placeLabel, styleName, type Bookmark, type Highlight } from "./marks";
 import { learning } from "../lib/words";
+import { kindFrom, useKindList } from "../components/notes/kinds";
 
 /** Going back to a mark from a list counts for the Journal ("Going back to your highlights"). */
 export function logRevisit(m: Mark) {
@@ -52,7 +53,8 @@ export function allMarks(highlights: Highlight[], bookmarks: Bookmark[]): Mark[]
 
 export function inTab(m: Mark, tab: Tab) {
   if (tab === "words") return false;
-  if (tab === "highlights") return m.kind === "hl";
+  // his own notes (no passage) are notes, not highlights
+  if (tab === "highlights") return m.kind === "hl" && !isOwnNote(m.h);
   if (tab === "bookmarks") return m.kind === "bm";
   if (tab === "notes") return !!noteOf(m)?.trim();
   return true;
@@ -64,7 +66,7 @@ export function matches(m: Mark, needle: string) {
   const pl = m.kind === "hl" ? m.h.pageLabel : m.b.pageLabel;
   const hay =
     m.kind === "hl"
-      ? [m.h.text, m.h.note, m.h.chapter, styleName(m.h.style)]
+      ? [m.h.text, m.h.note, m.h.chapter, styleName(m.h.style), (m.h.tags ?? []).map((t) => `#${t}`).join(" ")]
       : [m.b.title, m.b.note, m.b.excerpt, m.b.chapter, "bookmark"];
   return [...hay, pl ? `page ${pl} p. ${pl}` : ""].join(" ").toLowerCase().includes(needle);
 }
@@ -116,6 +118,7 @@ export function MarkRows({
   empty: React.ReactNode;
 }) {
   const [editing, setEditing] = useState<number | null>(null);
+  const kinds = useKindList();
   const [name, setName] = useState("");
   const [note, setNote] = useState("");
   const startEdit = (b: Bookmark) => {
@@ -130,9 +133,30 @@ export function MarkRows({
   const youre = hereLabel != null && <div className="herel">You're here · {hereLabel}</div>;
 
   const row = (m: Mark) => {
+    if (m.kind === "hl" && isOwnNote(m.h)) {
+      // his own words at a place, no passage: the note itself, in its kind's colour
+      const h = m.h;
+      const k = kindFrom(kinds, h.kind);
+      return (
+        <div key={keyOf(m)} className="mr own">
+          <button type="button" className="mgo" onClick={(e) => onGo(m, e.ctrlKey)}>
+            <i className="cbar" style={{ "--c": k.color } as React.CSSProperties} />
+            <div>
+              <span className="mnote">{h.note}</span>
+              {(h.tags ?? []).length > 0 && <span className="mtags">{(h.tags ?? []).map((t) => `#${t}`).join(" ")}</span>}
+              <small>{[k.name, "your note here", placeLabel(h)].filter(Boolean).join(" · ")} · {fmtWhen(h.createdAt)}</small>
+            </div>
+          </button>
+          <button type="button" className="pbtn del" aria-label="Delete the note" title="Delete" onClick={() => onRemove(m)}>
+            <i className="ms">delete</i>
+          </button>
+        </div>
+      );
+    }
     if (m.kind === "hl") {
       const h = m.h;
       const where = placeLabel(h);
+      const k = h.kind && h.kind !== "hl" ? kindFrom(kinds, h.kind).name : null;
       return (
         <div key={keyOf(m)} className="mr" onContextMenu={onContext && ((e) => onContext(h, e))}>
           <button type="button" className="mgo" onClick={(e) => onGo(m, e.ctrlKey)}>
@@ -142,8 +166,9 @@ export function MarkRows({
                 {h.text}
               </q>
               {h.note && <span className="mnote">{h.note}</span>}
+              {(h.tags ?? []).length > 0 && <span className="mtags">{(h.tags ?? []).map((t) => `#${t}`).join(" ")}</span>}
               <small>
-                {[styleName(h.style), where].filter(Boolean).join(" · ")} · {fmtWhen(h.createdAt)}
+                {[k, styleName(h.style), where].filter(Boolean).join(" · ")} · {fmtWhen(h.createdAt)}
               </small>
             </div>
           </button>

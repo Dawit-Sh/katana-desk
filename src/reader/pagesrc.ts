@@ -307,7 +307,7 @@ export async function openPageSource(bookId: number, format: string, path: strin
 }
 
 /** Page books: read in the page view instead of foliate-js. */
-export const PAGE_FORMATS = new Set(["pdf", "djvu", "cbz", "cbr"]);
+export const PAGE_FORMATS = new Set(["pdf", "djvu", "cbz", "cbr", "cbt", "cb7"]);
 
 // ---------- places ----------
 
