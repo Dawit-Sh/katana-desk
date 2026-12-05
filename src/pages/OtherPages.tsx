@@ -162,7 +162,7 @@ function General() {
     return () => window.removeEventListener("katana-zoom", on);
   }, []);
   const opens: [string, string][] = [
-    ["auto", "Grimmory, or Local before you sign in"],
+    ["auto", "Home"],
     ["grimmory", "Grimmory"],
     ["local", "Local"],
     ["last", "The book you read last"],

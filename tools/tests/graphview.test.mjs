@@ -113,12 +113,13 @@ test("the sentence is split round the word standing on its own, any case", () =>
   assert.equal(gv.splitAtWord("Avariciousness is a vice.", "avaricious"), null);
 });
 
-test("the app never opens on a source that isn't connected", () => {
+test("the app opens on Home, and never on a source that isn't connected", () => {
   assert.equal(startPage("grimmory", false), "local");
   assert.equal(startPage("grimmory", true), "grimmory");
-  assert.equal(startPage(null, false), "local");
-  assert.equal(startPage("auto", true), "grimmory");
-  assert.equal(startPage("last", false), "local");
+  assert.equal(startPage(null, false), "home");
+  assert.equal(startPage(null, true), "home");
+  assert.equal(startPage("auto", true), "home");
+  assert.equal(startPage("last", false), "home");
   assert.equal(startPage("journal", false), "journal");
   assert.equal(startPage("local", true), "local");
 });

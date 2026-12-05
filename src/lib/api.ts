@@ -1,6 +1,7 @@
 // Calls into the Rust side (src-tauri/src/lib.rs).
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import type { Dash } from "./dashboard";
+import type { HomeDash } from "./home";
 
 export type Folder = { id: number; path: string; name: string; addedAt: number };
 export type Book = {
@@ -94,6 +95,8 @@ export const api = {
   readingDays: () => invoke<ReadingDays>("reading_days"),
   /** Local's reading dashboard: last marks, time left, places from a paired device, set aside, finished */
   localDashboard: () => invoke<Dash>("local_dashboard"),
+  /** Home (the start page): every figure and list its cards show (src-tauri/src/home.rs) */
+  homeDashboard: () => invoke<HomeDash>("home_dashboard"),
   /** off Local's dashboard until the book is opened again (or back on it) */
   setAside: (id: number, on: boolean) => invoke<void>("book_set_aside", { id, on }),
   getSetting: (key: string) => invoke<string | null>("get_setting", { key }),

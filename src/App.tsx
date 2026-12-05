@@ -19,6 +19,7 @@ import { ShareHost, shareOpen } from "./components/ShareImage";
 import { BookmarksPage } from "./pages/BookmarksPage";
 import { WordsPage } from "./pages/WordsPage";
 import { GrimmoryPage } from "./pages/GrimmoryPage";
+import { HomePage } from "./pages/HomePage";
 import { Reader } from "./reader/Reader";
 import { PageReader } from "./reader/PageReader";
 import { PAGE_FORMATS } from "./reader/pagesrc";
@@ -216,6 +217,8 @@ export function App() {
 
   const pageView = (() => {
     switch (s.page) {
+      case "home":
+        return <HomePage />;
       case "local":
         return <LocalPage />;
       case "grimmory":

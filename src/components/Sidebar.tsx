@@ -289,7 +289,8 @@ export function useNavItems() {
     { page: "words", icon: "dictionary", label: "My words" },
     { page: "journal", icon: "history", label: "Journal" },
   ];
-  return { sources, pages };
+  const home: Item = { page: "home", icon: "space_dashboard", label: "Home" };
+  return { home, sources, pages };
 }
 
 export function Sidebar({ drawer, onPick }: { drawer?: boolean; onPick?: () => void }) {
@@ -300,7 +301,7 @@ export function Sidebar({ drawer, onPick }: { drawer?: boolean; onPick?: () => v
   const goSettings = useStore((s) => s.goSettings);
   const open = useStore((s) => s.open);
   const books = useStore((s) => s.books);
-  const { sources, pages } = useNavItems();
+  const { home, sources, pages } = useNavItems();
   const signedIn = useStore((s) => !!s.g?.signedIn);
   const upd = useUpdates((u) => u.phase === "found");
   const rd = useReadingDays();
@@ -381,6 +382,7 @@ export function Sidebar({ drawer, onPick }: { drawer?: boolean; onPick?: () => v
           </div>
         )}
       </div>
+      {row(home)}
       <div className="sl">Sources</div>
       {sources.map(row)}
       <button
@@ -422,7 +424,7 @@ export function Rail() {
   const page = useStore((s) => s.page);
   const go = useStore((s) => s.go);
   const goPlace = useStore((s) => s.goPlace);
-  const { sources, pages } = useNavItems();
+  const { home, sources, pages } = useNavItems();
   const pick = (p: Page) => (p === "local" && page === "local" ? goPlace({ folderId: null, sub: [] }) : go(p));
   const item = (it: Item) => (
     <button type="button" key={it.page} className={`ri ${page === it.page ? "on" : ""}`} onClick={() => pick(it.page)}>
@@ -432,6 +434,7 @@ export function Rail() {
   );
   return (
     <nav className="railnav" aria-label="Katana">
+      {item(home)}
       {sources.map(item)}
       <hr />
       {pages.map(item)}

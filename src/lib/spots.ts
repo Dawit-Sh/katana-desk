@@ -76,6 +76,7 @@ export function stepsAfterMove(steps: BackStep[], from: Spot, to: Spot): BackSte
 }
 
 const PAGE_NAMES: Record<Spot["page"], string> = {
+  home: "Home",
   grimmory: "Grimmory",
   local: "Local",
   lists: "Lists",

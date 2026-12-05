@@ -111,6 +111,7 @@ function hitItem(h: Hit): Item {
 function commands(): Item[] {
   const st = useStore.getState();
   const pages: [Page, string, string][] = [
+    ["home", "space_dashboard", "Home"],
     ["grimmory", "cloud", "Grimmory"],
     ["local", "folder", "Local"],
     ["lists", "checklist", "Lists"],

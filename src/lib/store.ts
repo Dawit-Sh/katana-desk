@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { MAX_STEPS, spotOf, stepsAfterMove, type BackStep } from "./spots";
 import { api, covers, grimmory, lists, type Book, type Catalog, type Dl, type Folder, type GBook, type GStatus, type List, type ScanState } from "./api";
 
-export type Page = "grimmory" | "local" | "lists" | "bookmarks" | "words" | "journal" | "settings";
+export type Page = "home" | "grimmory" | "local" | "lists" | "bookmarks" | "words" | "journal" | "settings";
 export type ThemePref = "system" | "graphite" | "paper" | "sepia" | "oled" | "contrast" | "blueprint" | "detective";
 export type CoverSize = "s" | "m" | "l";
 /** The book Change cover is open for. `key`: `b:<local id>` or `g:<Grimmory id>`. */
@@ -115,7 +115,7 @@ export const useStore = create<State>((set, get) => {
   books: [],
   scan: { scanning: false, lastScan: null, done: 0, total: 0 },
   loaded: false,
-  page: "local",
+  page: "home",
   place: { folderId: null, sub: [] },
   selectedId: null,
   sheetOpen: false,
