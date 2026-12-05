@@ -71,8 +71,10 @@ kbd { font: 500 11px var(--font-ui); border: 1px solid var(--k-outv); border-rad
 :root.blurred .caps svg { opacity: .45 }
 
 /* ---------- body: sidebar + main ---------- */
-.body { display: flex; flex: 1; min-height: 0; position: relative }
-.side { width: 248px; height: 100%; flex: none; background: var(--k-chrome); padding: 4px 12px 12px; display: flex; flex-direction: column; gap: 2px; overflow: auto; scrollbar-width: none }
+/* the chrome colour sits under the sidebar and behind the content panel's rounded corner, so the corner never shows
+   a lighter (Mica or window) patch; the sidebar and rail paint nothing of their own on top of it (2026-12-06) */
+.body { display: flex; flex: 1; min-height: 0; position: relative; background: var(--k-chrome) }
+.side { width: 248px; height: 100%; flex: none; background: transparent; padding: 4px 12px 12px; display: flex; flex-direction: column; gap: 2px; overflow: auto; scrollbar-width: none }
 .sl { font-size: 12px; font-weight: 600; color: var(--k-var); padding: 12px 12px 6px }
 .nv { height: 40px; border-radius: 12px; display: flex; align-items: center; gap: 14px; padding: 0 12px; font-size: 14px; flex: none; width: 100% }
 .nv:hover { background: var(--k-cap-hover) }
@@ -92,7 +94,7 @@ kbd { font: 500 11px var(--font-ui); border: 1px solid var(--k-outv); border-rad
 .heat i { aspect-ratio: 1; border-radius: 2px; background: var(--k-pri); opacity: .18 }
 .heat i.a { opacity: .45 } .heat i.b { opacity: .7 } .heat i.c { opacity: 1 }
 .heat i.today { outline: 1px solid var(--k-var); outline-offset: 1px }
-.railnav { width: 80px; height: 100%; flex: none; background: var(--k-chrome); display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0 12px; overflow: auto; scrollbar-width: none }
+.railnav { width: 80px; height: 100%; flex: none; background: transparent; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0 12px; overflow: auto; scrollbar-width: none }
 .railnav hr { width: 40px; border: 0; border-top: 1px solid var(--k-outv); margin: 6px 0; flex: none }
 .ri { display: grid; justify-items: center; gap: 3px; font-size: 11px; color: var(--k-var); width: 72px; padding: 2px 0 4px; flex: none }
 .ri .ms { width: 56px; height: 32px; display: grid; place-items: center; border-radius: 16px; color: var(--k-var) }
