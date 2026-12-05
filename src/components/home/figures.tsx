@@ -1,7 +1,7 @@
 // Home's figures: the four big numbers (Overview's cards, Stats' band), today's goal gauge, PC against phone,
 // what you kept this month, and Shelf's side rail. Board: kpis, bignums, gauge, split, bubbles, rail.
 import { useEffect, useRef, useState } from "react";
-import { GOALS } from "../../lib/heat";
+import { GOAL_MAX, GOAL_MIN, GOALS, useCustomGoal } from "../../lib/heat";
 import { addDays, chapterTag, clock, dayShort, goalPages, goalWeek, hm, mixBars, mixTip, periodView, sittingSplit, streakTicks } from "../../lib/home";
 import { kindOf } from "../../lib/notes";
 import { useStore } from "../../lib/store";
@@ -130,6 +130,7 @@ export function GoalPick({ cls = "kh-pill", label }: { cls?: string; label: stri
   const { goal, setGoal } = useHomeCtx();
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
+  const cg = useCustomGoal(goal, setGoal, () => setOpen(false));
   useEffect(() => {
     if (!open) return;
     const off = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
@@ -164,6 +165,22 @@ export function GoalPick({ cls = "kh-pill", label }: { cls?: string; label: stri
               </button>
             ))}
           </div>
+          <form
+            className={`kh-gcus${cg.custom ? " on" : ""}${cg.bad ? " bad" : ""}`}
+            onSubmit={(e) => {
+              e.preventDefault();
+              cg.apply();
+            }}
+          >
+            <input value={cg.txt} onChange={(e) => cg.type(e.target.value)} inputMode="numeric" placeholder="Custom" aria-label="Custom minutes a day" />
+            <span>min</span>
+            <button type="submit">Set</button>
+          </form>
+          {cg.bad && (
+            <div className="kh-ghint" role="alert">
+              {GOAL_MIN} to {GOAL_MAX} minutes
+            </div>
+          )}
         </div>
       )}
     </div>

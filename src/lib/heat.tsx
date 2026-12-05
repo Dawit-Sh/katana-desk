@@ -2,12 +2,42 @@
 // compares with the daily goal (30 min unless changed in Settings › Reading defaults or the Journal), in
 // five steps: no reading, under half the goal, under the goal, goal met, twice the goal or more. The
 // colours are the theme's own accent, lighter to stronger (--hm0 to --hm4 in styles/reading-card.css).
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { create } from "zustand";
 import { api } from "./api";
 
 export const GOALS = [10, 15, 20, 30, 45, 60, 90, 120];
+/** A goal typed in by hand (2026-12-06, his ask): whole minutes, what the Desk keeps in `reading.goal`. */
+export const GOAL_MIN = 5;
+export const GOAL_MAX = 600;
+
+/** The Custom box beside the goal buttons: digits only, set on Enter or Set, refused (with `bad`) outside 5 to 600.
+ *  `custom` is true while the goal is one of none of the buttons, and the box then shows it. */
+export function useCustomGoal(goal: number, setGoal: (m: number) => void, done?: () => void) {
+  const custom = !GOALS.includes(goal);
+  const [txt, setTxt] = useState(custom ? String(goal) : "");
+  const [bad, setBad] = useState(false);
+  // a picked button empties the box (back to "Custom"); a custom goal, from here or the other picker, fills it
+  useEffect(() => {
+    setTxt(GOALS.includes(goal) ? "" : String(goal));
+  }, [goal]);
+  const type = (v: string) => {
+    setTxt(v.replace(/\D/g, "").slice(0, 3));
+    setBad(false);
+  };
+  const apply = () => {
+    const m = Number(txt);
+    if (!txt || !Number.isInteger(m) || m < GOAL_MIN || m > GOAL_MAX) {
+      setBad(true);
+      return false;
+    }
+    setGoal(m);
+    done?.();
+    return true;
+  };
+  return { custom, txt, type, bad, apply };
+}
 const DEFAULT_GOAL = 30;
 
 /** The daily reading goal in minutes, kept in the setting `reading.goal`. */

@@ -14,7 +14,7 @@ import { removeFolder } from "../lib/undoable";
 import { DictCredits, DictSettings } from "./DictSettings";
 import { WifiSync } from "./WifiSync";
 import { dict } from "../lib/words";
-import { GOALS, HeatKey, useGoal } from "../lib/heat";
+import { GOAL_MAX, GOAL_MIN, GOALS, HeatKey, useCustomGoal, useGoal } from "../lib/heat";
 import { KeyList } from "../components/KeyMap";
 import { checkForUpdate, installUpdate, RELEASES, restartNow, useUpdates } from "../lib/updates";
 import { AaPanel } from "../reader/AaPanel";
@@ -263,6 +263,7 @@ function Appearance() {
 /** The daily reading goal the reading days are coloured by (the sidebar's calendar and the Journal). */
 function DailyGoal() {
   const { goal, setGoal } = useGoal();
+  const cg = useCustomGoal(goal, setGoal);
   return (
     <>
       <div className="glab">Daily goal</div>
@@ -274,12 +275,29 @@ function DailyGoal() {
               The reading days are coloured by it: none, under half, under the goal, the goal met, twice the goal or more <HeatKey />
             </small>
           </div>
-          <div className="seg" role="radiogroup" aria-label="Daily goal">
-            {GOALS.map((g) => (
-              <button type="button" key={g} role="radio" aria-checked={goal === g} className={goal === g ? "on" : ""} onClick={() => setGoal(g)}>
-                {g}
-              </button>
-            ))}
+          <div className="segwrap">
+            <div className="seg" role="radiogroup" aria-label="Daily goal">
+              {GOALS.map((g) => (
+                <button type="button" key={g} role="radio" aria-checked={goal === g} className={goal === g ? "on" : ""} onClick={() => setGoal(g)}>
+                  {g}
+                </button>
+              ))}
+              <form
+                className={`segcus${cg.custom ? " on" : ""}${cg.bad ? " bad" : ""}`}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  cg.apply();
+                }}
+              >
+                <input value={cg.txt} onChange={(e) => cg.type(e.target.value)} inputMode="numeric" placeholder="Custom" aria-label="Custom minutes a day" />
+                {cg.txt !== "" && Number(cg.txt) !== goal && <button type="submit">Set</button>}
+              </form>
+            </div>
+            {cg.bad && (
+              <small className="segbad" role="alert">
+                {GOAL_MIN} to {GOAL_MAX} minutes
+              </small>
+            )}
           </div>
         </div>
       </div>

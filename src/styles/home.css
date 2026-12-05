@@ -228,6 +228,15 @@
 /* every chip shows its box, so the 14px margin reads the same on all four sides whichever goal is picked */
 .kh-gpg button:hover { color: var(--kh-ink); box-shadow: inset 0 0 0 1px var(--kh-line) }
 .kh-gpg button[aria-pressed=true] { background: var(--kh-ink); color: var(--kh-bg) }
+/* Custom: any whole minutes from 5 to 600, under the buttons on the same 14px margin; a ring while it's the goal */
+.kh-gcus { display: flex; align-items: center; gap: 8px; height: 30px; margin-top: 4px; padding: 0 4px 0 10px; border-radius: 8px; background: var(--kh-panel2); font: 500 12px var(--kh-mono); color: var(--kh-mute) }
+.kh-gcus input { all: unset; flex: 1; min-width: 0; color: var(--kh-ink); font: inherit; cursor: text }
+.kh-gcus input::placeholder { color: var(--kh-mute); opacity: 1 }
+.kh-gcus:focus-within, .kh-gcus.on { box-shadow: inset 0 0 0 1.5px var(--kh-ink) }
+.kh-gcus.bad { box-shadow: inset 0 0 0 1.5px #e5484d }
+.kh-gcus button { all: unset; cursor: pointer; height: 22px; padding: 0 10px; border-radius: 6px; background: var(--kh-ink); color: var(--kh-bg); font: 600 11.5px var(--kh-mono) }
+.kh-gcus button:focus-visible { outline: 2px solid var(--kh-ink); outline-offset: 2px }
+.kh-ghint { margin-top: 6px; font: 500 11.5px var(--kh-mono); color: #e5484d }
 
 /* ---------- PC and phone (ref 3) ---------- */
 .kh-split { display: flex; gap: 6px; margin: 12px 0 8px }
