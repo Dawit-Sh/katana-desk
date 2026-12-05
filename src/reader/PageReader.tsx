@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
-import { api, grimmory, type Book, type Offer } from "../lib/api";
+import { api, grimmory, openFailure, type Book, type Offer } from "../lib/api";
 import { fmtWhen } from "../lib/format";
 import { CaptionButtons } from "../components/TitleBar";
 import { ContentsPanel, MarksPanel, Panel, type TocItem } from "./panels";
@@ -502,8 +502,9 @@ export function PageReader({ book, onClose, startAt }: { book: Book; onClose: ()
         }
       } catch (e) {
         console.error(e);
+        const words = await openFailure(book, e);
         if (!cancelled) {
-          setError(e instanceof Error ? e.message : String(e));
+          setError(words);
           setState("error");
         }
       }

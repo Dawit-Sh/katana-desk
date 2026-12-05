@@ -85,6 +85,8 @@ export type ReadingDays = { today: string; days: [string, number][] };
 export const api = {
   library: () => invoke<Library>("get_library"),
   book: (id: number) => invoke<Book | null>("get_book", { id }),
+  /** Why a book's file can't be read (drive not connected, folder or file gone, locked, empty); null = it opens. */
+  whyUnreadable: (path: string) => invoke<string | null>("why_unreadable", { path }),
   addPaths: (paths: string[]) => invoke<void>("add_paths", { paths }),
   removeFolder: (id: number) => invoke<void>("remove_folder", { id }),
   scanNow: () => invoke<void>("scan_now"),
@@ -137,6 +139,16 @@ export const grimmory = {
 };
 
 export const fileUrl = (path: string) => convertFileSrc(path);
+
+/** The words for a book that didn't open: why its file can't be read when it can't, else what the reader said,
+ *  named as a file that may be damaged. Never a bare error number. */
+export async function openFailure(book: { path: string; format: string }, err: unknown): Promise<string> {
+  const why = await api.whyUnreadable(book.path).catch(() => null);
+  if (why) return why;
+  const said = (err instanceof Error ? err.message : String(err)).replace(/\.$/, "");
+  const kind = book.format.toUpperCase();
+  return `Katana couldn't read this ${kind} file (${said}). The file may be damaged, or not really a ${kind}: try another copy of the book.`;
+}
 
 /** A Grimmory cover, fetched once and kept on this PC (the kcover protocol in Rust). */
 export const gcoverUrl = (id: number, v: number | null) => convertFileSrc(`${id}-${v ?? 0}`, "kcover");

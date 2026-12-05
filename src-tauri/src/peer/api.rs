@@ -321,12 +321,14 @@ fn content(app: &AppHandle, id: i64, ask: &Ask) -> Reply {
         .ok()
         .flatten();
     let Some((path, format, missing)) = row else { return fail(404, "No such book") };
+    // the words say why (drive not connected, folder or file gone, locked, empty), so the phone can show them
     if missing {
-        return fail(404, "That book's file isn't on this PC");
+        let why = crate::unreadable::why_unreadable(&path);
+        return fail(404, why.as_deref().unwrap_or("That book's file isn't on this PC"));
     }
     match super::books::file_answer(&path, &format.to_ascii_lowercase(), ask.range, ask.if_range) {
         Ok(f) => Reply { status: f.status, body: Some(Body::File(f)) },
-        Err(status) => fail(status, "That book's file can't be read"),
+        Err(status) => fail(status, crate::unreadable::why_unreadable(&path).as_deref().unwrap_or("That book's file can't be read")),
     }
 }
 

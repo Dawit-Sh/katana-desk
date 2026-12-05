@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
-import { api, fileUrl, grimmory, type Book, type Offer } from "../lib/api";
+import { api, fileUrl, grimmory, openFailure, type Book, type Offer } from "../lib/api";
 import { fmtWhen } from "../lib/format";
 import { CaptionButtons } from "../components/TitleBar";
 import { AaPanel } from "./AaPanel";
@@ -1193,7 +1193,7 @@ export function Reader({ book, onClose, startAt }: { book: Book; onClose: () => 
         setPinL(pl === "1");
         setPinR(pr === "1");
         const res = await fetch(fileUrl(book.path));
-        if (!res.ok) throw new Error(`The file could not be read (${res.status}).`);
+        if (!res.ok) throw new Error(`its file answered ${res.status}`);
         const blob = await res.blob();
         const name = book.path.split(/[\\/]/).pop() ?? "book";
         const file = new File([blob], name, { type: blob.type });
@@ -1241,8 +1241,9 @@ export function Reader({ book, onClose, startAt }: { book: Book; onClose: () => 
         }
       } catch (err) {
         console.error(err);
+        const words = await openFailure(book, err);
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : String(err));
+          setError(words);
           setState("error");
         }
       }

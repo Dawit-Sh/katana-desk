@@ -20,6 +20,7 @@ mod resumable;
 mod search;
 mod share;
 mod tray;
+mod unreadable;
 mod wordgraph;
 mod words;
 
@@ -54,6 +55,12 @@ fn get_library(lib: State<Library>) -> Res<LibraryView> {
         books: db::books(&conn).map_err(err)?,
         scan: lib.state.lock().unwrap().clone(),
     })
+}
+
+/// Why a book's file can't be read, in words he can act on (None = the file is there and opens).
+#[tauri::command]
+fn why_unreadable(path: String) -> Option<String> {
+    unreadable::why_unreadable(&path)
 }
 
 #[tauri::command]
@@ -822,6 +829,7 @@ pub fn run() {
             install_kind,
             get_library,
             get_book,
+            why_unreadable,
             add_paths,
             remove_folder,
             scan_now,
