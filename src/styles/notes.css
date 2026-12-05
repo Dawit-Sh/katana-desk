@@ -129,8 +129,10 @@
 .kn-ppage { background: var(--kh-panel2); border-radius: 12px; font: 400 16.5px/1.62 var(--kn-serif); overflow: hidden }
 .kn-ppin { overflow: auto; scrollbar-width: thin; max-height: 400px; padding: 18px 22px; -webkit-mask-image: linear-gradient(to bottom, transparent, #000 24px, #000 calc(100% - 24px), transparent); mask-image: linear-gradient(to bottom, transparent, #000 24px, #000 calc(100% - 24px), transparent) }
 .kn-ppage p { margin: 0 0 12px; overflow-wrap: anywhere }
-.kn-ppage .pb { color: var(--kh-mute); -webkit-mask-image: linear-gradient(to bottom, transparent, #000 75%); mask-image: linear-gradient(to bottom, transparent, #000 75%) }
-.kn-ppage .pa { color: var(--kh-mute); margin: 0; -webkit-mask-image: linear-gradient(to top, transparent, #000 70%); mask-image: linear-gradient(to top, transparent, #000 70%) }
+/* kn- names: the reader's Aa panel owns a global .pp (its little page icons, 22x30 with overflow hidden), which
+   crushed the peek's passage to a sliver (2026-12-06) */
+.kn-ppage .kn-pb { color: var(--kh-mute); -webkit-mask-image: linear-gradient(to bottom, transparent, #000 75%); mask-image: linear-gradient(to bottom, transparent, #000 75%) }
+.kn-ppage .kn-pa { color: var(--kh-mute); margin: 0; -webkit-mask-image: linear-gradient(to top, transparent, #000 70%); mask-image: linear-gradient(to top, transparent, #000 70%) }
 .kn-phid { margin: 0; font: 500 12.5px var(--kh-sans); color: var(--kh-mute); display: flex; gap: 8px; align-items: center; padding-top: 4px }
 .kn-pwait { min-height: 120px; display: grid; place-items: center; color: var(--kh-mute); font: 500 12.5px var(--kh-sans) }
 .kn-pknote { border-left: 3px solid var(--k); padding: 2px 0 2px 12px }

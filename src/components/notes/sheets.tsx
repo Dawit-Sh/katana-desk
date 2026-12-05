@@ -79,7 +79,7 @@ export function PeekSheet({ n, title, canOpen, onOpen, onClose }: { n: Note; tit
   else if (!p)
     page = (
       <div className="kn-ppin">
-        <p className="pp">
+        <p className="kn-pp">
           <mark>{n.text}</mark>
         </p>
         <p className="kn-phid">
@@ -92,8 +92,8 @@ export function PeekSheet({ n, title, canOpen, onOpen, onClose }: { n: Note; tit
     const [a, m, z] = peekSplit(p, n.text);
     page = (
       <div className="kn-ppin">
-        {p.before && <p className="pb">{p.before}</p>}
-        <p className="pp">
+        {p.before && <p className="kn-pb">{p.before}</p>}
+        <p className="kn-pp">
           {a}
           <mark>{m}</mark>
           {z}
@@ -104,7 +104,7 @@ export function PeekSheet({ n, title, canOpen, onOpen, onClose }: { n: Note; tit
             The rest stays hidden: you haven't read past here yet.
           </p>
         ) : (
-          p.after && <p className="pa">{p.after}</p>
+          p.after && <p className="kn-pa">{p.after}</p>
         )}
       </div>
     );
