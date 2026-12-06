@@ -76,6 +76,13 @@ A note is a card. Select words and write a note, or write one with no passage at
 - **Export:** Markdown for one book (one file in reading order, ready for Obsidian), for every book (a file each) or by kind (a file each), and every card as a CSV (open it in a spreadsheet).
 - **Review:** Katana shows you up to three of your notes a day. **Keep** brings the note back in a month. **Let it go** takes it out of Review for good (the note itself stays).
 
+<table>
+  <tr>
+    <td><img src="docs/screenshots/notes-peek.jpg" alt="Peek: a note's passage in its place in the book, with the text around it and the note under it"></td>
+    <td><img src="docs/screenshots/notes-export.jpg" alt="The Export menu on Notes: one book, every book or by kind as Markdown, and every card as CSV"></td>
+  </tr>
+</table>
+
 <p align="center"><img src="docs/screenshots/review.jpg" alt="Review: a note card with Keep and Let it go"></p>
 
 ## The Journal
