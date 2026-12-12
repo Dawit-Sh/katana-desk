@@ -41,7 +41,7 @@ if (!w.__TAURI_INTERNALS__?.invoke) {
     remoteId: null, syncState: "local", kind: n.kind, tags: n.tags, reviewAt: n.reviewAt, reviewOut: n.reviewOut,
   });
   const peer = {
-    enabled: !q.has("peeroff"), running: !q.has("peeroff"), error: null as string | null, port: 47615, name: "NZXT", address: "192.168.3.7",
+    enabled: !q.has("peeroff"), running: !q.has("peeroff"), error: null as string | null, port: 47615, name: "NZXT", address: "192.168.1.20",
     code: null as string | null, codeUntil: null as number | null,
     devices: q.has("nopeer") ? [] : [{ deviceId: "a15", name: "Galaxy A15", pairedAt: Date.now() - 10 * 86_400_000, seenAt: Date.now() - 2 * 60_000 }],
     syncing: [] as unknown[], lastSync: null,
