@@ -5,12 +5,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
-import { api, fileUrl, grimmory, type Book, type Offer } from "../lib/api";
+import { api, fileUrl, grimmory, openFailure, type Book, type Offer } from "../lib/api";
 import { fmtWhen } from "../lib/format";
 import { CaptionButtons } from "../components/TitleBar";
 import { AaPanel } from "./AaPanel";
 import { ContentsPanel, MarksPanel, Panel, SearchPanel, type TocItem } from "./panels";
-import { COLOURS, exportMarkdown, hexOf, hls, marks as marksApi, marksApi as marksSync, type Bookmark, type Colour, type Highlight, type MarkPlace, type Style } from "./marks";
+import { COLOURS, exportMarkdown, hexOf, hls, isOwnNote, ownNotesOf, marks as marksApi, marksApi as marksSync, type Bookmark, type Colour, type Highlight, type MarkPlace, type Style } from "./marks";
+import { notes as notesApi } from "../lib/notes";
+import { useKindList } from "../components/notes/kinds";
 import { HighlightCard, SelectionCard, copyText, type Anchor } from "./cards";
 import { openShare } from "../components/ShareImage";
 import { logRevisit, type Mark } from "./marklist";
@@ -233,6 +235,24 @@ export function Reader({ book, onClose, startAt }: { book: Book; onClose: () => 
   const [hl, setHl] = useState<Highlight[]>([]);
   const hlRef = useRef(hl);
   hlRef.current = hl;
+  // the Notes page's kinds, for the highlight card
+  const kinds = useKindList();
+  // his own notes in this book (no passage): rows in the marks panel, never drawn
+  const [ownNotes, setOwnNotes] = useState<Highlight[]>([]);
+  const loadOwn = useCallback(() => {
+    notesApi
+      .list({ bookId: book.id })
+      .then((l) => setOwnNotes(ownNotesOf(l)))
+      .catch(() => {});
+  }, [book.id]);
+  useEffect(() => {
+    loadOwn();
+    const un = listen("notes-changed", loadOwn);
+    return () => {
+      un.then((f) => f());
+    };
+  }, [loadOwn]);
+  const panelMarks = useMemo(() => (ownNotes.length ? [...hl, ...ownNotes] : hl), [hl, ownNotes]);
   const [sel, setSel] = useState<Sel | null>(null);
   const selRef = useRef(sel);
   selRef.current = sel;
@@ -414,7 +434,8 @@ export function Reader({ book, onClose, startAt }: { book: Book; onClose: () => 
     toastTimer.current = window.setTimeout(() => setToast(null), t.undo ? 6000 : 2600);
   }, []);
 
-  const draw = (h: Highlight) => viewRef.current?.addAnnotation({ value: h.cfi }).catch?.(() => {});
+  // a note with no passage (his own idea at a place) has nothing on the page to draw
+  const draw = (h: Highlight) => (isOwnNote(h) ? undefined : viewRef.current?.addAnnotation({ value: h.cfi }).catch?.(() => {}));
   const undraw = (cfi: string) => viewRef.current?.deleteAnnotation({ value: cfi }).catch?.(() => {});
 
   const clearSelection = () => {
@@ -450,6 +471,8 @@ export function Reader({ book, onClose, startAt }: { book: Book; onClose: () => 
         pageLabel,
         color,
         style,
+        // Note on the selection card: his words about the passage, kept as an Idea (he can pick another kind on the card)
+        ...(withNote ? { kind: "idea" } : {}),
       });
       clearSelection();
       setHl((list) => [...list.filter((x) => x.id !== h.id), h]);
@@ -480,15 +503,58 @@ export function Reader({ book, onClose, startAt }: { book: Book; onClose: () => 
       () => true,
       () => (showToast({ text: "That change couldn't be saved." }), false),
     );
+    // the first note on a plain highlight makes it an Idea, as the notes he had before kinds were sorted (saved
+    // before the marks reload that the change below sets off, so the reload brings the new kind)
+    if (saved && note && !h.note && (h.kind ?? "hl") === "hl") await setHlFields(h.id, { kind: "idea" });
     // Ctrl Z puts the look or the note back
     if (saved) highlightChanged(h, color, style, note);
   };
 
+  /** The card's kind or #tags (the Notes page's), saved at once; put back if it can't be saved. */
+  const setHlFields = async (id: number, p: { kind?: string; tags?: string[] }) => {
+    const was = hlRef.current.find((x) => x.id === id);
+    if (!was) return;
+    const put = (x: Highlight) => {
+      setHl((list) => list.map((y) => (y.id === id ? x : y)));
+      hlRef.current = hlRef.current.map((y) => (y.id === id ? x : y));
+    };
+    put({ ...was, ...p });
+    try {
+      await notesApi.update(id, p);
+    } catch {
+      const now = hlRef.current.find((x) => x.id === id);
+      if (now) put({ ...now, kind: was.kind, tags: was.tags });
+      showToast({ text: p.kind ? "That kind couldn't be saved." : "Those tags couldn't be saved." });
+    }
+  };
+
+  /** "A note here": his own words at the place he's reading, with no passage (a card on the Notes page). */
+  const addNoteHere = async (text: string, kind: string, tags: string[]) => {
+    const r = last.current;
+    const page = pageLabelRef.current.replace(/^p\. /, "") || null;
+    let cfi: string | null = null;
+    try {
+      cfi = r?.cfi ? (cfiRef.current?.collapse(r.cfi) ?? r.cfi) : null;
+    } catch {
+      cfi = r?.cfi ?? null;
+    }
+    try {
+      await notesApi.add({ bookId: book.id, cfi, fraction: r?.fraction ?? null, chapter: r?.tocItem?.label?.trim() || null, pageLabel: page, note: text, kind, tags });
+      loadOwn();
+      showToast({ text: "Note kept" });
+      return true;
+    } catch (e) {
+      showToast({ text: typeof e === "string" ? e : "That note couldn't be saved." });
+      return false;
+    }
+  };
+
   const deleteHighlight = async (h: Highlight) => {
     setCard(null);
+    if (isOwnNote(h)) setOwnNotes((l) => l.filter((x) => x.id !== h.id));
     setHl((list) => list.filter((x) => x.id !== h.id));
     hlRef.current = hlRef.current.filter((x) => x.id !== h.id);
-    undraw(h.cfi);
+    if (!isOwnNote(h)) undraw(h.cfi);
     // the undo bar offers it back (Ctrl Z)
     await removeHighlight(h).catch(() => {});
   };
@@ -574,6 +640,7 @@ export function Reader({ book, onClose, startAt }: { book: Book; onClose: () => 
       setMarks(b);
     }
     marksSync.syncState(book.id).then((st) => setSyncLine(syncText(st))).catch(() => {});
+    loadOwn();
     placeMissing();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [book.id]);
@@ -675,7 +742,9 @@ export function Reader({ book, onClose, startAt }: { book: Book; onClose: () => 
 
   const goToMark = (m: Mark) => {
     logRevisit(m);
-    jumpTo(m.cfi);
+    // a note with no place in the text (from a phone) goes by how far through it was made
+    if (!m.cfi && m.frac != null) jumpTo({ fraction: m.frac });
+    else jumpTo(m.cfi);
     if (!dockR) setRight(null);
   };
   const removeAnyMark = (m: Mark) => (m.kind === "hl" ? deleteHighlight(m.h) : removeMark(m.b));
@@ -1129,11 +1198,11 @@ export function Reader({ book, onClose, startAt }: { book: Book; onClose: () => 
     };
     const onCreateOverlay = (e: CustomEvent<{ index: number }>) => {
       const v = viewRef.current;
-      for (const h of hlRef.current) if (indexOf(h.cfi) === e.detail.index) v?.addAnnotation({ value: h.cfi }).catch?.(() => {});
+      for (const h of hlRef.current) if (!isOwnNote(h) && indexOf(h.cfi) === e.detail.index) v?.addAnnotation({ value: h.cfi }).catch?.(() => {});
     };
     const onDrawAnnotation = (e: CustomEvent<{ draw: (f: unknown, o: unknown) => void; annotation: { value: string } }>) => {
       const { draw, annotation } = e.detail;
-      const h = hlRef.current.find((x) => x.cfi === annotation.value);
+      const h = hlRef.current.find((x) => x.cfi === annotation.value && !isOwnNote(x));
       if (!h) return;
       const color = hexOf(h.color);
       if (h.style === "underline") draw(Overlayer.underline, { color, width: 2 });
@@ -1143,7 +1212,7 @@ export function Reader({ book, onClose, startAt }: { book: Book; onClose: () => 
     };
     const onShowAnnotation = (e: CustomEvent<{ value: string; range: Range }>) => {
       const { value, range } = e.detail;
-      const h = hlRef.current.find((x) => x.cfi === value);
+      const h = hlRef.current.find((x) => x.cfi === value && !isOwnNote(x));
       const doc = range?.startContainer?.ownerDocument;
       if (!h || !doc || !rdRef.current) return;
       annotClick.current = Date.now();
@@ -1193,7 +1262,7 @@ export function Reader({ book, onClose, startAt }: { book: Book; onClose: () => 
         setPinL(pl === "1");
         setPinR(pr === "1");
         const res = await fetch(fileUrl(book.path));
-        if (!res.ok) throw new Error(`The file could not be read (${res.status}).`);
+        if (!res.ok) throw new Error(`its file answered ${res.status}`);
         const blob = await res.blob();
         const name = book.path.split(/[\\/]/).pop() ?? "book";
         const file = new File([blob], name, { type: blob.type });
@@ -1241,8 +1310,9 @@ export function Reader({ book, onClose, startAt }: { book: Book; onClose: () => 
         }
       } catch (err) {
         console.error(err);
+        const words = await openFailure(book, err);
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : String(err));
+          setError(words);
           setState("error");
         }
       }
@@ -1647,7 +1717,10 @@ export function Reader({ book, onClose, startAt }: { book: Book; onClose: () => 
               side="right"
               label="Marks in this book"
               title="Marks in this book"
-              sub={`${hl.length} ${hl.length === 1 ? "highlight" : "highlights"} · ${marks.length} ${marks.length === 1 ? "bookmark" : "bookmarks"}`}
+              sub={(() => {
+                const n = hl.filter((x) => !isOwnNote(x)).length;
+                return `${n} ${n === 1 ? "highlight" : "highlights"} · ${marks.length} ${marks.length === 1 ? "bookmark" : "bookmarks"}`;
+              })()}
               pinned={pinR}
               docked={dockR}
               width={RIGHT_W}
@@ -1655,7 +1728,7 @@ export function Reader({ book, onClose, startAt }: { book: Book; onClose: () => 
               onClose={() => setRight(null)}
             >
               <MarksPanel
-                highlights={hl}
+                highlights={panelMarks}
                 bookmarks={marks}
                 here={here}
                 hereLabel={pageLabel || `${Math.round(fraction * 100)}%`}
@@ -1671,6 +1744,7 @@ export function Reader({ book, onClose, startAt }: { book: Book; onClose: () => 
                 onRemoveWord={removeWord}
                 onReview={() => setReview(true)}
                 onToast={(text) => showToast({ text })}
+                onNoteHere={addNoteHere}
               />
             </Panel>
           )}
@@ -1811,6 +1885,9 @@ export function Reader({ book, onClose, startAt }: { book: Book; onClose: () => 
                 openShare({ text: h.text, book });
               }}
               onDelete={() => deleteHighlight(h)}
+              kinds={kinds}
+              onKind={(k) => setHlFields(h.id, { kind: k })}
+              onTags={(t) => setHlFields(h.id, { tags: t })}
             />
           );
         })()}

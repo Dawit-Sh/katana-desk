@@ -19,6 +19,12 @@ import { ShareHost, shareOpen } from "./components/ShareImage";
 import { BookmarksPage } from "./pages/BookmarksPage";
 import { WordsPage } from "./pages/WordsPage";
 import { GrimmoryPage } from "./pages/GrimmoryPage";
+import { HomePage } from "./pages/HomePage";
+import { NotesPage } from "./pages/NotesPage";
+import { FirstRun } from "./components/FirstRun";
+import { DeviceSheetHost } from "./components/Devices";
+import { LIGHT_THEMES, shownTheme } from "./lib/tone";
+import { GuideSheet } from "./components/Guide";
 import { Reader } from "./reader/Reader";
 import { PageReader } from "./reader/PageReader";
 import { PAGE_FORMATS } from "./reader/pagesrc";
@@ -39,12 +45,12 @@ function useWidth() {
   return w;
 }
 
-/** The light themes; the rest are dark. */
-export const LIGHT_THEMES = new Set(["paper", "sepia", "detective"]);
+/** The light themes; the rest are dark (lib/tone.ts). */
+export { LIGHT_THEMES };
 
 /** Sets the theme on the page: `data-theme` for the colours, `data-tone` light or dark. */
 export function applyTheme(pref: string, systemDark: boolean) {
-  const theme = pref === "system" ? (systemDark ? "graphite" : "paper") : pref;
+  const theme = shownTheme(pref, systemDark);
   const root = document.documentElement;
   root.dataset.tone = LIGHT_THEMES.has(theme) ? "light" : "dark";
   root.dataset.theme = theme;
@@ -216,6 +222,8 @@ export function App() {
 
   const pageView = (() => {
     switch (s.page) {
+      case "home":
+        return <HomePage />;
       case "local":
         return <LocalPage />;
       case "grimmory":
@@ -228,6 +236,8 @@ export function App() {
         return <WordsPage />;
       case "lists":
         return <ListsPage />;
+      case "notes":
+        return <NotesPage />;
       case "journal":
         return <JournalPage />;
       default:
@@ -243,6 +253,9 @@ export function App() {
       {s.menu && <BookMenu m={s.menu} />}
       <ShareHost />
       <UndoBar />
+      {!s.bookWindow && !reading && <FirstRun />}
+      {!s.bookWindow && !reading && <DeviceSheetHost />}
+      {!s.bookWindow && <GuideSheet />}
     </>
   );
 

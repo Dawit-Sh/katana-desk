@@ -3,6 +3,8 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "../lib/api";
 import icon from "../assets/katana-icon.svg";
 import { BackButton } from "./BackBar";
+import { useStore, type ThemePref } from "../lib/store";
+import { LIGHT_THEMES, flipTheme, shownTheme } from "../lib/tone";
 
 const win = getCurrentWindow();
 
@@ -46,6 +48,46 @@ export function CaptionButtons() {
         <svg viewBox="0 0 10 10"><path d="M.5.5l9 9M9.5.5l-9 9" /></svg>
       </button>
     </div>
+  );
+}
+
+const SUN = (
+  <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+    <circle cx="9" cy="9" r="3.4" />
+    <path d="M9 1.5v1.8M9 14.7v1.8M1.5 9h1.8M14.7 9h1.8M3.7 3.7l1.3 1.3M13 13l1.3 1.3M3.7 14.3 5 13M13 5l1.3-1.3" />
+  </svg>
+);
+const MOON = (
+  <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" aria-hidden="true">
+    <path d="M14.8 11.2A6.3 6.3 0 0 1 6.8 3.2a6.3 6.3 0 1 0 8 8z" />
+  </svg>
+);
+
+/** The sun/moon switch (board round 2): light to the light theme last used, dark to the dark one. */
+function ThemeSwitch() {
+  const pref = useStore((s) => s.themePref);
+  const setPref = useStore((s) => s.setThemePref);
+  const [sysDark, setSysDark] = useState(() => window.matchMedia("(prefers-color-scheme: dark)").matches);
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const f = () => setSysDark(mq.matches);
+    mq.addEventListener("change", f);
+    return () => mq.removeEventListener("change", f);
+  }, []);
+  const theme = shownTheme(pref, sysDark);
+  const light = LIGHT_THEMES.has(theme);
+  // the last theme of each tone, also when it's picked in Settings
+  useEffect(() => {
+    if (pref !== "system") api.setSetting(LIGHT_THEMES.has(pref) ? "theme.lastLight" : "theme.lastDark", pref).catch(() => {});
+  }, [pref]);
+  const flip = async () => {
+    const was = await api.getSetting(light ? "theme.lastDark" : "theme.lastLight").catch(() => null);
+    setPref(flipTheme(theme, was) as ThemePref);
+  };
+  return (
+    <button type="button" className="tbi kd-thm" aria-label={light ? "Switch to dark" : "Switch to light"} title={light ? "Dark theme" : "Light theme"} onClick={flip}>
+      {light ? MOON : SUN}
+    </button>
   );
 }
 
@@ -95,6 +137,7 @@ export function TitleBar({ onFold, foldIcon, foldLabel, query, setQuery, searchR
         )}
       </label>
       <div className="grow" data-tauri-drag-region />
+      <ThemeSwitch />
       <CaptionButtons />
     </header>
   );

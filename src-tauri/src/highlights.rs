@@ -69,10 +69,25 @@ pub struct Highlight {
     pub updated_at: i64,
     pub remote_id: Option<i64>,
     pub sync_state: String,
+    /// the card's kind on the Notes page (`notes.rs`): idea, insp, interp, q, fact, hl or one of his own
+    #[serde(default = "kind_hl")]
+    pub kind: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub review_at: Option<i64>,
+    #[serde(default)]
+    pub review_out: bool,
 }
 
-pub const COLS: &str =
-    "id, uuid, book_id, cfi, text, chapter, fraction, page_label, color, style, note, created_at, updated_at, remote_id, sync_state";
+fn kind_hl() -> String {
+    "hl".into()
+}
+
+pub const COLS: &str = "id, uuid, book_id, cfi, text, chapter, fraction, page_label, color, style, note, created_at, updated_at, \
+    remote_id, sync_state, kind, tags, review_at, review_out";
+/// How many columns `COLS` has (a query that reads more after them starts here).
+pub const NCOLS: usize = 19;
 
 pub fn row(r: &rusqlite::Row) -> rusqlite::Result<Highlight> {
     Ok(Highlight {
@@ -91,12 +106,16 @@ pub fn row(r: &rusqlite::Row) -> rusqlite::Result<Highlight> {
         updated_at: r.get(12)?,
         remote_id: r.get(13)?,
         sync_state: r.get(14)?,
+        kind: r.get(15)?,
+        tags: crate::notes::split_tags(&r.get::<_, String>(16)?),
+        review_at: r.get(17)?,
+        review_out: r.get::<_, i64>(18)? != 0,
     })
 }
 
 pub fn list(conn: &Connection, book_id: i64) -> rusqlite::Result<Vec<Highlight>> {
     let mut st = conn.prepare(&format!(
-        "SELECT {COLS} FROM highlights WHERE book_id = ?1 AND deleted_at IS NULL ORDER BY fraction, created_at"
+        "SELECT {COLS} FROM highlights WHERE book_id = ?1 AND deleted_at IS NULL AND sync_state <> 'own' ORDER BY fraction, created_at"
     ))?;
     let rows = st.query_map([book_id], row)?;
     rows.collect()
@@ -116,6 +135,9 @@ pub struct NewHighlight<'a> {
     pub color: &'a str,
     pub style: &'a str,
     pub note: Option<&'a str>,
+    /// the card's kind (None: Idea with a note, else Highlight; a kind he doesn't have is the same)
+    pub kind: Option<&'a str>,
+    pub tags: Option<&'a crate::notes::TagsIn>,
 }
 
 fn clean_note(n: Option<&str>) -> Option<String> {
@@ -137,12 +159,18 @@ pub fn add(conn: &Connection, h: &NewHighlight) -> rusqlite::Result<Highlight> {
         let old = get(conn, id)?.unwrap();
         let note = clean_note(h.note).or(old.note);
         update(conn, id, h.color, h.style, note.as_deref())?;
+        let _ = crate::notes::set_kind_tags(conn, id, h.kind.filter(|k| crate::notes::kinds(conn).iter().any(|x| x.id == *k)), h.tags);
         return Ok(get(conn, id)?.unwrap());
     }
     let t = now();
+    let kind = h
+        .kind
+        .filter(|k| crate::notes::kinds(conn).iter().any(|x| x.id == *k))
+        .unwrap_or(if clean_note(h.note).is_some() { "idea" } else { "hl" });
     conn.execute(
-        "INSERT INTO highlights (uuid, book_id, cfi, text, chapter, fraction, page_label, color, style, note, created_at, updated_at, sync_state)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, 'local')",
+        "INSERT INTO highlights (uuid, book_id, cfi, text, chapter, fraction, page_label, color, style, note, created_at, updated_at, sync_state,
+                                 kind, tags)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, 'local', ?12, ?13)",
         params![
             crate::marks::new_uuid(),
             h.book_id,
@@ -154,7 +182,9 @@ pub fn add(conn: &Connection, h: &NewHighlight) -> rusqlite::Result<Highlight> {
             color_ok(h.color),
             style_ok(h.style),
             clean_note(h.note),
-            t
+            t,
+            kind,
+            h.tags.map(crate::notes::norm_tags).unwrap_or_default()
         ],
     )?;
     Ok(get(conn, conn.last_insert_rowid())?.unwrap())
@@ -211,8 +241,11 @@ pub fn restore(conn: &Connection, h: &Highlight, read_n: Option<i64>) -> rusqlit
         None => {}
     }
     let read = read_n.filter(|n| *n > 0);
+    // a note with no passage comes back as it was, on this PC only
+    let own = h.sync_state == "own" || h.text.trim().is_empty();
     // the same words marked again in that read meanwhile: that one takes this look and note
-    if let Some(id) = conn
+    if own {
+    } else if let Some(id) = conn
         .query_row(
             "SELECT id FROM highlights WHERE book_id = ?1 AND cfi = ?2 AND deleted_at IS NULL
                 AND read_n = COALESCE(?3, (SELECT MAX(n) FROM book_reads WHERE book_id = ?1), 1)",
@@ -225,8 +258,9 @@ pub fn restore(conn: &Connection, h: &Highlight, read_n: Option<i64>) -> rusqlit
         return Ok(get(conn, id)?.unwrap());
     }
     conn.execute(
-        "INSERT INTO highlights (uuid, book_id, cfi, text, chapter, fraction, page_label, color, style, note, created_at, updated_at, sync_state, read_n)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 'local', COALESCE(?13, 0))",
+        "INSERT INTO highlights (uuid, book_id, cfi, text, chapter, fraction, page_label, color, style, note, created_at, updated_at, sync_state, read_n,
+                                 kind, tags, review_at, review_out, changed_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?14, COALESCE(?13, 0), ?15, ?16, ?17, ?18, ?12)",
         params![
             h.uuid,
             h.book_id,
@@ -240,7 +274,12 @@ pub fn restore(conn: &Connection, h: &Highlight, read_n: Option<i64>) -> rusqlit
             clean_note(h.note.as_deref()),
             h.created_at,
             now(),
-            read
+            read,
+            if own { "own" } else { "local" },
+            h.kind,
+            h.tags.join(" "),
+            h.review_at,
+            h.review_out as i64
         ],
     )?;
     Ok(get(conn, conn.last_insert_rowid())?.unwrap())
@@ -432,23 +471,31 @@ pub fn file_name(title: &str, day: &str) -> String {
     format!("{} {day}.md", if safe.is_empty() { "Katana notebook".into() } else { safe })
 }
 
+/// A small database with one book (id 1, "A") and the marks' tables, for tests here and in `notes.rs`.
+#[cfg(test)]
+pub fn tests_db() -> Connection {
+    let c = Connection::open_in_memory().unwrap();
+    c.execute_batch(
+        "CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT, author TEXT, cover TEXT, format TEXT, fraction REAL,
+            grimmory_id INTEGER, missing INTEGER NOT NULL DEFAULT 0, path TEXT NOT NULL DEFAULT '', finished_at INTEGER);
+         INSERT INTO books (id, title, format) VALUES (1, 'A', 'epub');
+         CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+    )
+    .unwrap();
+    c.execute_batch(crate::marks::SCHEMA_V3).unwrap();
+    c.execute_batch(SCHEMA_V4).unwrap();
+    c.execute_batch(crate::grimmory::pdf_annots::SCHEMA_V8).unwrap();
+    c.execute_batch(crate::reads::SCHEMA_V9).unwrap();
+    c.execute_batch(crate::notes::SCHEMA_V15).unwrap();
+    c
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     pub fn db() -> Connection {
-        let c = Connection::open_in_memory().unwrap();
-        c.execute_batch(
-            "CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT, author TEXT, cover TEXT, format TEXT, fraction REAL,
-                grimmory_id INTEGER, missing INTEGER NOT NULL DEFAULT 0);
-             INSERT INTO books (id, title, format) VALUES (1, 'A', 'epub');",
-        )
-        .unwrap();
-        c.execute_batch(crate::marks::SCHEMA_V3).unwrap();
-        c.execute_batch(SCHEMA_V4).unwrap();
-        c.execute_batch(crate::grimmory::pdf_annots::SCHEMA_V8).unwrap();
-        c.execute_batch(crate::reads::SCHEMA_V9).unwrap();
-        c
+        tests_db()
     }
 
     #[test]
@@ -474,6 +521,8 @@ mod tests {
             color: "green",
             style: "underline",
             note: Some("  "),
+            kind: None,
+            tags: None,
         }
     }
 

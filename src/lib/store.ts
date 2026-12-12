@@ -2,7 +2,9 @@ import { create } from "zustand";
 import { MAX_STEPS, spotOf, stepsAfterMove, type BackStep } from "./spots";
 import { api, covers, grimmory, lists, type Book, type Catalog, type Dl, type Folder, type GBook, type GStatus, type List, type ScanState } from "./api";
 
-export type Page = "grimmory" | "local" | "lists" | "bookmarks" | "words" | "journal" | "settings";
+export type Page = "home" | "grimmory" | "local" | "lists" | "bookmarks" | "words" | "notes" | "journal" | "settings";
+/** Where the Notes page opens (round 3): a book, a kind, a card to show (focus), a #tag search, Review open. */
+export type NotesAt = { bookId?: number | null; kind?: string | null; focus?: number | null; tag?: string | null; review?: boolean };
 export type ThemePref = "system" | "graphite" | "paper" | "sepia" | "oled" | "contrast" | "blueprint" | "detective";
 export type CoverSize = "s" | "m" | "l";
 /** The book Change cover is open for. `key`: `b:<local id>` or `g:<Grimmory id>`. */
@@ -69,10 +71,15 @@ type State = {
   /** the day the Journal shows (a reading day clicked in the sidebar or the year map), null for its periods */
   journalDay: string | null;
   goJournalDay: (day: string | null) => void;
+  /** where the Notes page opens (null: as it was) */
+  notesAt: NotesAt | null;
+  goNotes: (at?: NotesAt | null) => void;
   /** the Settings section to open on (Add a server opens Sources) */
   settingsAt: string | null;
   goSettings: (section: string) => void;
   select: (id: number | null, sheet?: boolean) => void;
+  /** A book's sheet from anywhere: in place on Home and Local, else on Home. */
+  showBook: (id: number) => void;
   closeSheet: () => void;
   open: (id: number, at?: string | null) => void;
   closeReader: () => void;
@@ -115,13 +122,14 @@ export const useStore = create<State>((set, get) => {
   books: [],
   scan: { scanning: false, lastScan: null, done: 0, total: 0 },
   loaded: false,
-  page: "local",
+  page: "home",
   place: { folderId: null, sub: [] },
   selectedId: null,
   sheetOpen: false,
   readingId: null,
   openAt: null,
   journalDay: null,
+  notesAt: null,
   settingsAt: null,
   query: "",
   themePref: "system",
@@ -202,11 +210,20 @@ export const useStore = create<State>((set, get) => {
   },
   setScan: (scan) => set({ scan }),
   go: (page) =>
-    move({ page, sheetOpen: false, gSheet: false, journalDay: null, settingsAt: null, query: page === "local" || page === "grimmory" ? get().query : "" }),
+    move({ page, sheetOpen: false, gSheet: false, journalDay: null, notesAt: null, settingsAt: null, query: page === "local" || page === "grimmory" ? get().query : "" }),
+  goNotes: (notesAt = null) => move({ page: "notes", notesAt, sheetOpen: false, gSheet: false, journalDay: null, query: "" }),
   goJournalDay: (journalDay) => move({ page: "journal", journalDay, sheetOpen: false, gSheet: false, query: "" }),
   goSettings: (settingsAt) => move({ page: "settings", settingsAt, sheetOpen: false, gSheet: false, query: "" }),
   goPlace: (place) => move({ place, page: "local", query: "" }),
   select: (id, sheet = true) => move({ selectedId: id, sheetOpen: id != null && sheet }),
+  showBook: (id) => {
+    const p = get().page;
+    move(
+      p === "home" || p === "local"
+        ? { selectedId: id, sheetOpen: true }
+        : { page: "home", selectedId: id, sheetOpen: true, gSheet: false, journalDay: null, notesAt: null, settingsAt: null, query: "" },
+    );
+  },
   closeSheet: () => move({ sheetOpen: false }),
   open: (id, at = null) => set({ readingId: id, selectedId: id, openAt: at }),
   closeReader: () => {
@@ -253,4 +270,4 @@ export const useStore = create<State>((set, get) => {
 });
 
 // dev builds only: lets test runs over the debug port open a book by id
-if (import.meta.env.DEV) (window as unknown as { __katana: unknown }).__katana = { open: (id: number, at?: string | null) => useStore.getState().open(id, at ?? null) };
+if (import.meta.env.DEV) (window as unknown as { __katana: unknown }).__katana = { open: (id: number, at?: string | null) => useStore.getState().open(id, at ?? null), store: useStore };

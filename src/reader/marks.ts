@@ -40,7 +40,40 @@ export type Highlight = {
   updatedAt: number;
   remoteId: number | null;
   syncState: SyncState;
+  /** round 3: the card's kind on the Notes page (idea, insp, interp, q, fact, hl or one of his own) and its #tags.
+   *  A note with no passage (his own idea at a place, `note_add`) is a row here too, with empty `text`. */
+  kind?: string;
+  tags?: string[];
 };
+
+/** A note with no passage: his own words at a place, nothing to draw on the page. */
+export const isOwnNote = (h: { text: string }) => !h.text.trim();
+
+/** His own notes for the marks panel: the reader's `highlights` list leaves them out (api.md, round 3), so they
+ *  come from `notes_list` and are shown as rows of their own. */
+export function ownNotesOf(list: { id: number; uuid: string; bookId: number; kind: string; tags: string[]; text: string; note: string; chapter: string | null; page: string | null; fraction: number | null; cfi: string | null; createdAt: number; updatedAt: number }[]): Highlight[] {
+  return list
+    .filter((n) => isOwnNote(n) && n.note.trim())
+    .map((n) => ({
+      id: n.id,
+      uuid: n.uuid,
+      bookId: n.bookId,
+      cfi: n.cfi ?? "",
+      text: "",
+      chapter: n.chapter,
+      fraction: n.fraction,
+      pageLabel: n.page,
+      color: "yellow" as Colour,
+      style: "highlight" as Style,
+      note: n.note,
+      createdAt: n.createdAt,
+      updatedAt: n.updatedAt,
+      remoteId: null,
+      syncState: "own" as SyncState,
+      kind: n.kind,
+      tags: n.tags,
+    }));
+}
 
 export type MarkedBook = {
   id: number;
@@ -81,8 +114,8 @@ export const marks = {
 
 export const hls = {
   list: (bookId: number) => invoke<Highlight[]>("highlights", { bookId }),
-  add: (h: { bookId: number; cfi: string; text: string; chapter: string | null; fraction: number | null; pageLabel: string | null; color: Colour; style: Style; note?: string | null }) =>
-    invoke<Highlight>("add_highlight", { ...h, note: h.note ?? null }),
+  add: (h: { bookId: number; cfi: string; text: string; chapter: string | null; fraction: number | null; pageLabel: string | null; color: Colour; style: Style; note?: string | null; kind?: string }) =>
+    invoke<Highlight>("add_highlight", { ...h, note: h.note ?? null, kind: h.kind ?? null }),
   update: (id: number, color: Colour, style: Style, note: string | null) => invoke<Highlight | null>("update_highlight", { id, color, style, note }),
   /** answers the read it belonged to, for Undo */
   remove: (id: number) => invoke<number | null>("remove_highlight", { id }),

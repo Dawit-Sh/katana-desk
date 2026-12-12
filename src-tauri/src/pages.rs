@@ -1,4 +1,4 @@
-//! Books read as pages: DjVu (DjVuLibre, built from source by build.rs) and comics (CBZ, and CBR).
+//! Books read as pages: DjVu (DjVuLibre, built from source by build.rs) and comics (CBZ, CBR, CBT and CB7).
 //! PDFs are drawn in the page by PDF.js; their covers come back from there (`pdf_cover`).
 //!
 //! Pages are served to the reader as `kpage://localhost/<book id>/<page index>?w=<width>`:
@@ -222,7 +222,7 @@ pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
 enum Comic {
     /// a ZIP (any CBZ, and a CBR that is really a ZIP): entry names in page order
     Zip { path: PathBuf, names: Vec<String> },
-    /// a RAR, unpacked once into a folder: files in page order
+    /// a RAR, TAR or 7z, unpacked once into a folder: files in page order
     Dir { files: Vec<PathBuf> },
 }
 
@@ -263,9 +263,21 @@ fn zip_pages(path: &Path) -> Result<Comic, String> {
     Ok(Comic::Zip { path: path.to_path_buf(), names })
 }
 
-/// The programs that can unpack a RAR, tried in turn: bsdtar (Windows' own tar.exe is bsdtar with
-/// libarchive, which reads RAR; on Linux the libarchive-tools package), then unrar, 7-Zip and unar.
-fn unpack_rar(path: &Path, into: &Path) -> Result<(), String> {
+/// 7-Zip's 7z.exe where its installer puts it, then on PATH (Windows).
+#[cfg(windows)]
+fn seven_zips() -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = [r"C:\Program Files\7-Zip\7z.exe", r"C:\Program Files (x86)\7-Zip\7z.exe"].iter().map(PathBuf::from).collect();
+    if let Some(dirs) = std::env::var_os("PATH") {
+        v.extend(std::env::split_paths(&dirs).map(|d| d.join("7z.exe")));
+    }
+    v
+}
+
+/// The programs that can unpack a comic that isn't a ZIP (a RAR, a TAR or a 7z), tried in turn: bsdtar (Windows'
+/// own tar.exe is bsdtar with libarchive, which reads RAR, TAR and 7z; on Linux the libarchive-tools package), then
+/// 7-Zip (and on Linux unrar and unar). 7-Zip is used only when it's installed: it isn't shipped with Katana Desk
+/// (UnRAR's license, which its RAR code is under, doesn't go with the GPL).
+fn unpack_archive(path: &Path, into: &Path) -> Result<(), String> {
     use std::process::Command;
     let _ = std::fs::create_dir_all(into);
     let mut tries: Vec<(PathBuf, Vec<std::ffi::OsString>)> = vec![];
@@ -275,10 +287,10 @@ fn unpack_rar(path: &Path, into: &Path) -> Result<(), String> {
     {
         let sys = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
         tries.push((sys.join("System32").join("tar.exe"), vec!["-xf".into(), p.clone(), "-C".into(), d.clone()]));
-        for seven in [r"C:\Program Files\7-Zip\7z.exe", r"C:\Program Files (x86)\7-Zip\7z.exe"] {
+        for seven in seven_zips().into_iter().filter(|s| s.is_file()) {
             let mut out = std::ffi::OsString::from("-o");
             out.push(&d);
-            tries.push((PathBuf::from(seven), vec!["x".into(), "-y".into(), out, p.clone()]));
+            tries.push((seven, vec!["x".into(), "-y".into(), "-p-".into(), out, p.clone()]));
         }
     }
     #[cfg(not(windows))]
@@ -306,7 +318,105 @@ fn unpack_rar(path: &Path, into: &Path) -> Result<(), String> {
             }
         }
     }
-    Err("This CBR is a RAR archive, and nothing on this PC could unpack it. On Linux, install libarchive-tools (bsdtar), unrar or 7-Zip.".into())
+    Err(unpack_words(path))
+}
+
+/// What a comic archive is, from its first bytes.
+#[derive(Debug, PartialEq)]
+enum Packed {
+    /// RAR 1.5 to 4.x: `solid` (one stream for every file), `old` (its first packed file needs RAR 1.5-2.0's
+    /// unpacking, older than RAR 2.9's)
+    Rar4 { solid: bool, old: bool },
+    /// RAR 1.4 or older ("RE~^")
+    RarAncient,
+    Rar5,
+    SevenZip,
+    Tar,
+    Zip,
+    Unknown,
+}
+
+fn packed(head: &[u8]) -> Packed {
+    if head.starts_with(b"Rar!\x1a\x07\x01\x00") {
+        return Packed::Rar5;
+    }
+    if head.starts_with(b"Rar!\x1a\x07\x00") {
+        return rar4(head);
+    }
+    if head.starts_with(b"RE~^") {
+        return Packed::RarAncient;
+    }
+    if head.starts_with(b"7z\xbc\xaf\x27\x1c") {
+        return Packed::SevenZip;
+    }
+    if head.starts_with(b"PK\x03\x04") {
+        return Packed::Zip;
+    }
+    if head.get(257..262) == Some(&b"ustar"[..]) {
+        return Packed::Tar;
+    }
+    Packed::Unknown
+}
+
+/// A RAR 4 archive's main header (solid or not) and its first file's unpacking version, walked block by block.
+fn rar4(head: &[u8]) -> Packed {
+    let u16_at = |o: usize| head.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize);
+    let u32_at = |o: usize| head.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
+    let mut solid = false;
+    let mut old = false;
+    let mut at = 7;
+    for _ in 0..64 {
+        let (Some(&kind), Some(flags), Some(size)) = (head.get(at + 2), u16_at(at + 3), u16_at(at + 5)) else { break };
+        if size < 7 {
+            break;
+        }
+        match kind {
+            // the main header: MHD_SOLID
+            0x73 => solid = flags & 0x0008 != 0,
+            // the first file: its unpacking version (29 = RAR 2.9 / 3.x / 4.x) and method (0x30 = stored, no packing)
+            0x74 => {
+                let (ver, method) = (head.get(at + 24).copied().unwrap_or(29), head.get(at + 25).copied().unwrap_or(0x30));
+                old = ver < 29 && method != 0x30;
+                break;
+            }
+            _ => {}
+        }
+        // a block with data after its header (LONG_BLOCK) says how much
+        let add = if flags & 0x8000 != 0 { u32_at(at + 7).unwrap_or(0) } else { 0 };
+        at += size + add;
+    }
+    Packed::Rar4 { solid, old }
+}
+
+/// Why a comic that isn't a ZIP couldn't be unpacked, in words that say what to do.
+fn unpack_words(path: &Path) -> String {
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "This comic".into());
+    let mut head = vec![0u8; 64 * 1024];
+    let n = std::fs::File::open(path).and_then(|mut f| f.read(&mut head)).unwrap_or(0);
+    head.truncate(n);
+    #[cfg(windows)]
+    let (has_7zip, unpacker, get) = (
+        seven_zips().iter().any(|s| s.is_file()),
+        "Windows' own unpacker",
+        "Install 7-Zip (7-zip.org) and open it again: Katana Desk uses 7-Zip by itself when it's installed.",
+    );
+    #[cfg(not(windows))]
+    let (has_7zip, unpacker, get) =
+        (false, "bsdtar", "Install unrar or 7-Zip (or libarchive-tools for bsdtar) and open it again.");
+    let why = match packed(&head) {
+        Packed::RarAncient | Packed::Rar4 { old: true, .. } => "was packed by an old RAR version (1.5 to 2.0)",
+        Packed::Rar4 { solid: true, .. } => "is a solid RAR archive",
+        Packed::Rar4 { .. } | Packed::Rar5 => "is a RAR archive",
+        Packed::SevenZip => return format!("{name} is a 7z archive this PC couldn't unpack: it may be damaged, or locked with a password."),
+        Packed::Tar => return format!("{name} is a TAR archive this PC couldn't unpack: it may be damaged."),
+        Packed::Zip => return format!("{name} is a ZIP archive this PC couldn't read: it may be damaged."),
+        Packed::Unknown => return format!("{name} isn't a comic archive Katana Desk can open (ZIP, RAR, 7z or TAR)."),
+    };
+    if has_7zip {
+        format!("{name} {why}. Neither {unpacker} nor 7-Zip could unpack it: it may be damaged, or locked with a password.")
+    } else {
+        format!("{name} {why}. {unpacker} couldn't unpack it. {get}")
+    }
 }
 
 fn dir_pages(dir: &Path) -> Vec<PathBuf> {
@@ -344,6 +454,11 @@ fn comic(app: &AppHandle, id: i64, path: &Path) -> Result<Comic, String> {
     if let Some(c) = comics().lock().unwrap().get(&id) {
         return Ok(c.clone());
     }
+    // an unfinished download can still list a few pages (its ZIP directory came, its pictures didn't), or unpack to
+    // nothing without an error: it says so instead
+    if let Some(words) = crate::unreadable::unfinished(&path.to_string_lossy()) {
+        return Err(words);
+    }
     let c = if is_zip(path) {
         zip_pages(path)?
     } else {
@@ -362,7 +477,7 @@ fn comic(app: &AppHandle, id: i64, path: &Path) -> Result<Comic, String> {
             }
             // unpacked beside, then moved into place whole
             let part = root.join(format!("{id}-{stamp}.part"));
-            unpack_rar(path, &part)?;
+            unpack_archive(path, &part)?;
             let _ = std::fs::write(part.join(".done"), b"");
             std::fs::rename(&part, &dir).map_err(|e| e.to_string())?;
         }
@@ -410,28 +525,61 @@ pub struct PageBook {
 /// Opens a DjVu book or a comic for the reader.
 #[tauri::command]
 pub async fn page_book(app: AppHandle, id: i64) -> Result<PageBook, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let (path, format) = book_path(&app, id)?;
-        if format == "djvu" {
-            let lane = djvu_doc(&path, id, 0)?;
-            let d = lane.lock().unwrap();
-            let sizes = (0..d.pages).map(|i| d.page_info(i).map_or([0, 0], |(w, h, _)| [w, h])).collect();
-            Ok(PageBook { kind: "djvu".into(), sizes, outline: d.outline() })
-        } else {
-            let c = comic(&app, id, &path)?;
-            // picture sizes are read from each picture's header (a few bytes), so two-page spreads can
-            // tell a wide page from a narrow one
-            let sizes = (0..c.len())
-                .map(|i| match &c {
-                    Comic::Dir { files } => image::image_dimensions(&files[i]).map_or([0, 0], |(w, h)| [w as i32, h as i32]),
-                    Comic::Zip { .. } => [0, 0],
-                })
-                .collect();
-            Ok(PageBook { kind: "comic".into(), sizes, outline: serde_json::json!([]) })
-        }
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || open_page_book(&app, id)).await.map_err(|e| e.to_string())?
+}
+
+/// What a book that won't open says: why its file can't be read when that's the reason (the drive isn't connected,
+/// it's an unfinished download...), else the reader's own words. A phone reading through this PC gets the same.
+fn file_words(path: &Path, err: String) -> String {
+    crate::unreadable::why_unreadable(&path.to_string_lossy()).unwrap_or(err)
+}
+
+/// A DjVu book's or a comic's pages and outline (the reader's `page_book`, and a phone reading it from here).
+pub fn open_page_book(app: &AppHandle, id: i64) -> Result<PageBook, String> {
+    let (path, format) = book_path(app, id)?;
+    open_pages_of(app, id, &path, &format).map_err(|e| file_words(&path, e))
+}
+
+fn open_pages_of(app: &AppHandle, id: i64, path: &Path, format: &str) -> Result<PageBook, String> {
+    let path = path.to_path_buf();
+    if format == "djvu" {
+        let lane = djvu_doc(&path, id, 0)?;
+        let d = lane.lock().unwrap();
+        let sizes = (0..d.pages).map(|i| d.page_info(i).map_or([0, 0], |(w, h, _)| [w, h])).collect();
+        Ok(PageBook { kind: "djvu".into(), sizes, outline: d.outline() })
+    } else {
+        let c = comic(app, id, &path)?;
+        // picture sizes are read from each picture's header (a few bytes), so two-page spreads can
+        // tell a wide page from a narrow one
+        let sizes = (0..c.len())
+            .map(|i| match &c {
+                Comic::Dir { files } => image::image_dimensions(&files[i]).map_or([0, 0], |(w, h)| [w as i32, h as i32]),
+                Comic::Zip { .. } => [0, 0],
+            })
+            .collect();
+        Ok(PageBook { kind: "comic".into(), sizes, outline: serde_json::json!([]) })
+    }
+}
+
+/// One page as a picture: a DjVu page drawn at `width`, a comic page as its own picture, unchanged.
+/// `thumb`: the thumbnails' lane (so drawing small pages never waits on the page being read).
+pub fn page_picture(app: &AppHandle, id: i64, page: usize, width: u32, thumb: bool) -> Result<(Vec<u8>, String), String> {
+    let (path, format) = book_path(app, id)?;
+    picture_of(app, id, &path, &format, page, width, thumb).map_err(|e| file_words(&path, e))
+}
+
+fn picture_of(app: &AppHandle, id: i64, path: &Path, format: &str, page: usize, width: u32, thumb: bool) -> Result<(Vec<u8>, String), String> {
+    let path = path.to_path_buf();
+    if format == "djvu" {
+        let lane = djvu_doc(&path, id, thumb as u8)?;
+        let d = lane.lock().unwrap();
+        let (b, m) = d.render(page as i32, width, true)?;
+        Ok((b, m.to_string()))
+    } else {
+        let c = comic(app, id, &path)?;
+        let (b, name) = c.page(page).ok_or("No such page")?;
+        Ok((b, mime_of(&name).to_string()))
+    }
 }
 
 /// A DjVu page's hidden text (the OCR layer), or null.
@@ -483,7 +631,7 @@ pub fn pdf_covers_todo(app: AppHandle) -> Vec<(i64, String)> {
     rows.map(|r| r.flatten().collect()).unwrap_or_default()
 }
 
-/// The cover of a DjVu book (its first page) or a comic (its first page), for the library.
+/// The cover of a DjVu book (its first page) or a comic that isn't a CBZ (its first page), for the library.
 pub fn cover_of(path: &Path, format: &str) -> Option<Vec<u8>> {
     match format {
         "djvu" => {
@@ -491,19 +639,19 @@ pub fn cover_of(path: &Path, format: &str) -> Option<Vec<u8>> {
             let (bytes, _) = d.render(0, 720, false).ok()?;
             Some(bytes)
         }
-        "cbr" => {
+        "cbr" | "cbt" | "cb7" => {
             if is_zip(path) {
                 let c = zip_pages(path).ok()?;
                 return c.page(0).map(|x| x.0);
             }
-            first_rar_page(path)
+            first_archived_page(path)
         }
         _ => None,
     }
 }
 
-/// A RAR comic's first page, read without unpacking it all: bsdtar lists it, then writes that one file out.
-fn first_rar_page(path: &Path) -> Option<Vec<u8>> {
+/// A RAR, TAR or 7z comic's first page, read without unpacking it all: bsdtar lists it, then writes that one file out.
+fn first_archived_page(path: &Path) -> Option<Vec<u8>> {
     use std::process::Command;
     #[cfg(windows)]
     let tar = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows")).join("System32").join("tar.exe");
@@ -526,14 +674,14 @@ fn first_rar_page(path: &Path) -> Option<Vec<u8>> {
     run(&["-xOf".as_ref(), path.as_os_str(), first.as_ref()]).filter(|b| !b.is_empty())
 }
 
-/// DjVu books and RAR comics found before covers were read for them (or added while a scan ran):
+/// DjVu books, RAR / TAR / 7z comics and MOBI books found before covers were read for them (or added while a scan ran):
 /// their first page becomes the cover, once.
 pub fn fill_covers(app: &AppHandle) {
     let lib = app.state::<Library>();
     let todo: Vec<(i64, String, String)> = {
         let conn = lib.db.0.lock().unwrap();
         let Ok(mut st) = conn.prepare(
-            "SELECT id, path, format FROM books WHERE format IN ('djvu', 'cbr', 'mobi', 'prc', 'azw3', 'azw') AND cover IS NULL AND cover_tried = 0 AND missing = 0",
+            "SELECT id, path, format FROM books WHERE format IN ('djvu', 'cbr', 'cbt', 'cb7', 'mobi', 'prc', 'azw3', 'azw') AND cover IS NULL AND cover_tried = 0 AND missing = 0",
         ) else {
             return;
         };
@@ -544,7 +692,7 @@ pub fn fill_covers(app: &AppHandle) {
     for (id, path, format) in todo {
         let out = lib.covers_dir.join(format!("{id}.jpg"));
         let bytes = match format.as_str() {
-            "djvu" | "cbr" => cover_of(Path::new(&path), &format),
+            "djvu" | "cbr" | "cbt" | "cb7" => cover_of(Path::new(&path), &format),
             _ => meta::read(Path::new(&path), &format).cover,
         };
         let cover = bytes.and_then(|b| meta::save_cover(&b, &out)).map(|_| out.to_string_lossy().to_string());
@@ -592,20 +740,7 @@ pub fn handle(ctx: UriSchemeContext<'_, Wry>, req: Request<Vec<u8>>, responder: 
         let (Some(id), Some(page)) = (id, page) else {
             return responder.respond(respond(StatusCode::NOT_FOUND, vec![], "text/plain"));
         };
-        let out = (|| -> Result<(Vec<u8>, String), String> {
-            let (path, format) = book_path(&app, id)?;
-            if format == "djvu" {
-                let lane = djvu_doc(&path, id, thumb as u8)?;
-                let d = lane.lock().unwrap();
-                let (b, m) = d.render(page as i32, width, true)?;
-                Ok((b, m.to_string()))
-            } else {
-                let c = comic(&app, id, &path)?;
-                let (b, name) = c.page(page).ok_or("No such page")?;
-                Ok((b, mime_of(&name).to_string()))
-            }
-        })();
-        match out {
+        match page_picture(&app, id, page, width, thumb) {
             Ok((b, m)) => responder.respond(respond(StatusCode::OK, b, &m)),
             Err(e) => responder.respond(respond(StatusCode::INTERNAL_SERVER_ERROR, e.into_bytes(), "text/plain")),
         }
@@ -629,6 +764,155 @@ mod tests {
         assert!(!is_page_name("__MACOSX/Issue 1/._001.jpg"));
         assert!(!is_page_name("Issue 1/._001.jpg"));
         assert!(!is_page_name("ComicInfo.xml"));
+    }
+
+    /// A RAR 4 archive's first bytes: the mark, the main header (solid or not), one file header packed by `ver` with
+    /// `method`, then `data`.
+    fn rar4_bytes(solid: bool, ver: u8, method: u8, data: &[u8]) -> Vec<u8> {
+        let mut b = b"Rar!\x1a\x07\x00".to_vec();
+        b.extend([0, 0, 0x73]);
+        b.extend((if solid { 0x0008u16 } else { 0 }).to_le_bytes());
+        b.extend(13u16.to_le_bytes());
+        b.extend([0u8; 6]);
+        let name = b"001.jpg";
+        b.extend([0, 0, 0x74]);
+        b.extend(0x8000u16.to_le_bytes());
+        b.extend((32 + name.len() as u16).to_le_bytes());
+        b.extend((data.len() as u32).to_le_bytes());
+        b.extend((data.len() as u32).to_le_bytes());
+        b.push(2);
+        b.extend([0u8; 4]);
+        b.extend([0u8; 4]);
+        b.extend([ver, method]);
+        b.extend((name.len() as u16).to_le_bytes());
+        b.extend([0x20, 0, 0, 0]);
+        b.extend(name);
+        b.extend(data);
+        b
+    }
+
+    #[test]
+    fn what_a_comic_archive_is_from_its_first_bytes() {
+        assert_eq!(packed(&rar4_bytes(false, 29, 0x33, b"xx")), Packed::Rar4 { solid: false, old: false });
+        assert_eq!(packed(&rar4_bytes(true, 29, 0x33, b"xx")), Packed::Rar4 { solid: true, old: false });
+        assert_eq!(packed(&rar4_bytes(false, 20, 0x33, b"xx")), Packed::Rar4 { solid: false, old: true });
+        assert_eq!(packed(&rar4_bytes(false, 15, 0x35, b"xx")), Packed::Rar4 { solid: false, old: true });
+        // stored (not packed) files need no unpacking, whatever version wrote them
+        assert_eq!(packed(&rar4_bytes(false, 20, 0x30, b"xx")), Packed::Rar4 { solid: false, old: false });
+        assert_eq!(packed(b"RE~^\x00\x00"), Packed::RarAncient);
+        assert_eq!(packed(b"Rar!\x1a\x07\x01\x00\x00"), Packed::Rar5);
+        assert_eq!(packed(b"7z\xbc\xaf'\x1c\x00\x04"), Packed::SevenZip);
+        assert_eq!(packed(b"PK\x03\x04"), Packed::Zip);
+        let mut tar = vec![0u8; 512];
+        tar[257..262].copy_from_slice(b"ustar");
+        assert_eq!(packed(&tar), Packed::Tar);
+        assert_eq!(packed(b"%PDF-1.4"), Packed::Unknown);
+    }
+
+    /// A fixed folder in the temp folder, written over on each run (left there; nothing is deleted).
+    fn shelf() -> PathBuf {
+        let d = std::env::temp_dir().join("katana-comic-archive-test");
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn png(w: u32, h: u32, shade: u8) -> Vec<u8> {
+        let img = image::RgbImage::from_pixel(w, h, image::Rgb([shade, 255 - shade, 90]));
+        let mut out = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+
+    /// CBT and CB7 comics made by Windows' own tar.exe open the way the reader opens them: unpacked by tar.exe, pages
+    /// in natural order, each one a picture, and the first page is the cover.
+    #[cfg(windows)]
+    #[test]
+    fn cbt_and_cb7_comics_open_and_give_a_cover() {
+        let d = shelf();
+        let pages = d.join("pages");
+        std::fs::create_dir_all(&pages).unwrap();
+        for (i, (w, shade)) in [(300u32, 10u8), (310, 120), (320, 240)].iter().enumerate() {
+            std::fs::write(pages.join(format!("p{}.png", [2, 10, 1][i])), png(*w, 400, *shade)).unwrap();
+        }
+        let tar = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32").join("tar.exe");
+        for (name, fmt) in [("Katana test.cbt", "ustar"), ("Katana test.cb7", "7zip")] {
+            let out = d.join(name);
+            let st = std::process::Command::new(&tar)
+                .args(["--format", fmt, "-cf"])
+                .arg(&out)
+                .args(["-C"])
+                .arg(&pages)
+                .args(["p1.png", "p2.png", "p10.png"])
+                .status()
+                .unwrap();
+            assert!(st.success(), "tar.exe made {name}");
+            let kind = if fmt == "ustar" { Packed::Tar } else { Packed::SevenZip };
+            let mut head = vec![0u8; 1024];
+            let n = std::fs::File::open(&out).unwrap().read(&mut head).unwrap();
+            assert_eq!(packed(&head[..n]), kind, "{name}");
+            assert!(!is_zip(&out));
+            let into = d.join(format!("{name} unpacked"));
+            unpack_archive(&out, &into).expect("unpacks");
+            let c = Comic::Dir { files: dir_pages(&into) };
+            assert_eq!(c.len(), 3, "{name}");
+            let widths: Vec<u32> = (0..3).map(|i| image::load_from_memory(&c.page(i).unwrap().0).unwrap().width()).collect();
+            // p1 (320), p2 (300), p10 (310): natural order
+            assert_eq!(widths, vec![320, 300, 310], "{name}");
+            let fmt_name = if fmt == "ustar" { "cbt" } else { "cb7" };
+            let cover = cover_of(&out, fmt_name).expect("a cover");
+            assert_eq!(image::load_from_memory(&cover).unwrap().width(), 320, "{name}");
+        }
+    }
+
+    /// An old or solid RAR 4 Windows' own tar.exe can't unpack says what it is and what to do (7-Zip isn't shipped:
+    /// UnRAR's license doesn't go with the GPL).
+    #[cfg(windows)]
+    #[test]
+    fn a_rar_windows_cant_unpack_says_why_and_what_to_do() {
+        let d = shelf();
+        let seven = seven_zips().iter().any(|s| s.is_file());
+        for (name, bytes, says) in [
+            ("Old RAR.cbr", rar4_bytes(false, 20, 0x33, &[0x5a; 300]), "was packed by an old RAR version (1.5 to 2.0)"),
+            ("Solid RAR.cbr", rar4_bytes(true, 29, 0x33, &[0x5a; 300]), "is a solid RAR archive"),
+        ] {
+            let p = d.join(name);
+            std::fs::write(&p, &bytes).unwrap();
+            let e = unpack_archive(&p, &d.join(format!("{name} unpacked"))).expect_err("can't unpack");
+            assert!(e.starts_with(&format!("{name} {says}.")), "{e}");
+            if seven {
+                assert!(e.contains("Neither Windows' own unpacker nor 7-Zip"), "{e}");
+            } else {
+                assert!(e.contains("Windows' own unpacker couldn't unpack it. Install 7-Zip (7-zip.org)"), "{e}");
+            }
+        }
+        let p = d.join("Not a comic.cbt");
+        std::fs::write(&p, b"%PDF-1.4 not an archive").unwrap();
+        let e = unpack_archive(&p, &d.join("Not a comic unpacked")).expect_err("can't unpack");
+        assert_eq!(e, "Not a comic.cbt isn't a comic archive Katana Desk can open (ZIP, RAR, 7z or TAR).");
+    }
+
+    /// Run with KATANA_RAR5_TEST=<a RAR5 .cbr file>: unpacks it the way the reader does (Windows' tar.exe) into a
+    /// fixed folder in the temp folder (left there; nothing is deleted), then reads its first and last pages.
+    #[test]
+    fn a_real_rar5_comic_opens() {
+        let Ok(p) = std::env::var("KATANA_RAR5_TEST") else { return };
+        let path = Path::new(&p);
+        let mut sig = [0u8; 8];
+        std::fs::File::open(path).unwrap().read_exact(&mut sig).unwrap();
+        assert_eq!(&sig, b"Rar!\x1a\x07\x01\x00", "not a RAR5 file");
+        assert!(!is_zip(path));
+        let into = std::env::temp_dir().join("katana-rar5-test").join(path.file_stem().unwrap());
+        let t = std::time::Instant::now();
+        unpack_archive(path, &into).expect("unpacks");
+        let unpack_ms = t.elapsed().as_millis();
+        let c = Comic::Dir { files: dir_pages(&into) };
+        assert!(c.len() > 0);
+        for i in [0, c.len() - 1] {
+            let (bytes, name) = c.page(i).expect("page reads");
+            let (w, h) = image::load_from_memory(&bytes).map(|im| (im.width(), im.height())).expect("page decodes");
+            eprintln!("page {i}: {name} {w}x{h} {} bytes", bytes.len());
+        }
+        eprintln!("{} pages, unpacked in {unpack_ms} ms", c.len());
     }
 
     /// Run with KATANA_DJVU_TEST=<a .djvu file>: opens it, draws page 1, reads its text and outline.

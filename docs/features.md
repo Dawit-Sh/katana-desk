@@ -172,15 +172,62 @@ its `synonyms` step makes the graph's index from Katana's English pack.
   see `src-tauri/djvu/djvulibre/KATANA.md`. A CBR that is really a ZIP opens directly; a RAR one is unpacked once into
   the app's data folder by bsdtar (Windows' own `tar.exe` reads RAR), or unrar, 7-Zip or unar on Linux.
 
+## Home
+
+- The first page. `home_dashboard` (Rust `home.rs`) returns every figure in one answer, and the phone gets the same
+  answer from `GET /katana-sync/v1/dashboard`, so both apps show the same numbers.
+- Three layouts (setting `home.layout`): Overview, Shelf and Stats; six colours (`home.colour`); a period switch (Week,
+  30 days, Year).
+- **Today's goal** gauge (setting `reading.goal`, 5 to 600 minutes stored, 30 by default). Picked from 10 to 120 minutes, or
+  typed in the Custom box (5 to 600), on the gauge's own pill or in Settings › Reading defaults.
+- **The pie** switches between Books (Fiction, Non-fiction, Comics, Unsorted) and Space (bytes by format). A book's kind
+  comes from its format (comics), a bundled table for Project Gutenberg books, else its EPUB subject words, else Unsorted.
+  A background pass sorts the library and `kindsPending` counts the books it hasn't reached.
+- **What you kept** bubbles (highlights, words and notes this month) and the latest three, with no passages (Stats layout).
+- **PC and phone mix** bars for the week, and Continue reading: the book, where it was last read, its progress, the time
+  left at your pace, its last two weeks, and the other books on the go. Shelf adds Up next from the Reading next list.
+- **Light or dark** from the sun / moon button in the title bar.
+- **Sidebar:** Learning (My words, Notes, Journal) and Devices (This PC, each linked phone with a green dot while in step,
+  Link a device). The first run is a setup with a How? guide at each step (`FirstRun.tsx`, `Guide.tsx`).
+
+## Notes and Review
+
+- A note is a highlight row with a `kind` (`idea`, `insp`, `interp`, `q`, `fact`, `hl`), `tags`, a `uuid`, and its Review
+  state (`reviewAt`, `reviewOut`). The kinds are editable (setting `notes.kinds`; `hl` is always kept, and removing a
+  kind moves its cards to `hl`). Tags are lower-case words typed as `#tag`; a card holds at most 20 tags of up to 40 characters each.
+- Views: By book (cards under their chapters in reading order), All cards, By kind. Search covers text, tags and books.
+- **A note with no passage**: text is empty and it has its own place (`cfi`, `fraction`). It is stored with
+  `sync_state = 'own'`: never sent to Grimmory and not in the reader's highlight list.
+- **Peek** (`peek` command): the passage in its paragraph with some text before and after. At or past the reader's saved
+  place the text is cut after the passage (`hidden`), and a finished book is never hidden. This and `/notes` are the
+  only routes that return book text.
+- **Export**: `notes_export` writes Markdown for one book (one file in reading order), every book (a file each) or by
+  kind (a file each), and every card as CSV.
+- **Review**: `review_queue` gives at most three a day. `review_mark` with keep brings the card back in a month, and
+  Let it go sets `reviewOut`, so it never comes back for Review.
+- Kind, tag and Review changes touch `changed_at` only, so Grimmory sync isn't triggered. A change of the note text
+  still goes to Grimmory.
+
+## Sync with the phone
+
+- Protocol 2 adds `notes`, `journal` and `dashboard` to the `features` that `/katana-sync/v1/hello` returns. A phone uses a
+  route only when its feature is there.
+- Notes sync by uuid. `GET /katana-sync/v1/notes?since=` gives the cards (and the uuids removed since),
+  `PUT /katana-sync/v1/notes/{uuid}` changes a card's kind, tags, note or Review state, and
+  `GET /katana-sync/v1/notes/{uuid}/peek` gives the spoiler-safe peek. `GET /katana-sync/v1/journal?days=&period=` gives
+  the Journal. Every route needs the token a phone got when it paired.
+- The Grimmory-shaped annotation routes keep working and now carry `uuid`, `kind`, `tags` and the Review fields.
+- Times in the new routes are in milliseconds. The routes and their fields are described in the Katana (Android) repo's sync notes.
+
 ## Journal, search and the rest
 
-- **Journal**: the whole year of reading days (a square a day, darker the longer you read), the streak, this week, this
-  year and books finished, the books of the week, month or year (time, days, highlights and bookmarks made, how far, a
-  click opens one), and three charts: the days of the week you read (on average), the hours each month, and pages an
-  hour week by week. Beside them: your words (learned, learning, new, reviews, the share remembered on the first try,
-  Review), going back to your highlights (times this year, notes reread, highlights edited, the most revisited) and the
-  hours of the day you read. Counted from the reader's 15-second ticks, which now keep the book, the hour and the pages
-  turned (EPUB and the page view alike). Export writes the year as Markdown.
+- **Journal**: the Journal page has three tabs and an Export menu. **Days** is a four-week calendar; a click on a day opens the
+  day's page with a timeline of its sittings (this PC and devices), the books read, the notes kept that day, the words
+  looked up and a Review card. **Stats** is Home's cards for a week, a month or a year, with What you kept and the pie.
+  **Books** is a table of the books read in a period that sorts by any column. **Export** writes the last four weeks as one
+  Markdown file (day by day), their sittings as a CSV and the notes as a file per book. The figures come from the reader's
+  15-second ticks, which keep the book, the hour and the pages turned. The Journal never shows book text: your own note
+  text and word meanings only, and highlights as a count (`src/pages/JournalPage.tsx`, `journal.rs`).
 - **Ctrl K, search everything**, anywhere (a book open too): books here and on Grimmory, authors, highlights, notes,
   bookmarks and My words, in every format (EPUB, MOBI, PDF, DjVu, comics). ↑ ↓ move, Enter opens (a mark opens the book
   at it, and counts as going back to it in the Journal), Ctrl Enter opens a book in a window of its own. Type `>` for
@@ -202,6 +249,10 @@ its `synonyms` step makes the graph's index from Katana's English pack.
 - **A second window**: Ctrl+click a cover, a mark or a search result (or Open in a new window from a cover's menu) and
   the book opens in a window of its own; closing the book closes that window. One window stays the default.
 - **MOBI, AZW and AZW3 covers**, titles and authors are read from the file (its EXTH header and image records).
+- **More file kinds**: a `.prc` with a Mobipocket book inside is read as MOBI (an old PalmDOC `.prc` isn't readable).
+  `.cbt` (TAR) and `.cb7` (7z) comics open like CBR. A plain `.zip` is added when it is one book: an EPUB inside, or only
+  pictures (a comic). Other zips are left alone. A RAR that Windows' own unpacker can't open (a solid RAR 4, or a very
+  old RAR) says so in plain words and asks you to install 7-Zip, which Katana uses when it's installed. It isn't bundled.
 - Outside a book, Ctrl + and Ctrl − change the app's size.
 
 ## Keys

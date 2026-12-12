@@ -293,6 +293,7 @@ fn add_to_library(app: &AppHandle, gid: i64, path: &PathBuf) -> Result<i64, Stri
         m.cover.and_then(|bytes| meta::save_cover(&bytes, &out)).map(|_| out)
     };
     let _ = db::set_cover(&conn_of(app), id, cover.as_ref().map(|p| p.to_string_lossy().to_string()).as_deref());
+    let _ = crate::kinds::set(&conn_of(app), id, crate::kinds::of_file(&path_s, &format, m.opf.as_deref()));
     library::allow(app, path, false);
     Ok(id)
 }

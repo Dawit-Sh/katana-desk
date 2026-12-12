@@ -82,11 +82,11 @@ fn uses_cfi(format: &str) -> bool {
 
 /// PDFs and comics: Grimmory keeps their place as a page (from 1).
 pub fn by_page(format: &str) -> bool {
-    matches!(format, "pdf" | "cbz" | "cbr")
+    format == "pdf" || is_comic(format)
 }
 
 fn is_comic(format: &str) -> bool {
-    matches!(format, "cbz" | "cbr")
+    crate::meta::is_comic(format)
 }
 
 fn linked(app: &AppHandle, id: i64) -> Option<Linked> {

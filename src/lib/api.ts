@@ -1,6 +1,7 @@
 // Calls into the Rust side (src-tauri/src/lib.rs).
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import type { Dash } from "./dashboard";
+import type { HomeDash } from "./home";
 
 export type Folder = { id: number; path: string; name: string; addedAt: number };
 export type Book = {
@@ -84,6 +85,8 @@ export type ReadingDays = { today: string; days: [string, number][] };
 export const api = {
   library: () => invoke<Library>("get_library"),
   book: (id: number) => invoke<Book | null>("get_book", { id }),
+  /** Why a book's file can't be read (drive not connected, folder or file gone, locked, empty); null = it opens. */
+  whyUnreadable: (path: string) => invoke<string | null>("why_unreadable", { path }),
   addPaths: (paths: string[]) => invoke<void>("add_paths", { paths }),
   removeFolder: (id: number) => invoke<void>("remove_folder", { id }),
   scanNow: () => invoke<void>("scan_now"),
@@ -94,6 +97,8 @@ export const api = {
   readingDays: () => invoke<ReadingDays>("reading_days"),
   /** Local's reading dashboard: last marks, time left, places from a paired device, set aside, finished */
   localDashboard: () => invoke<Dash>("local_dashboard"),
+  /** Home (the start page): every figure and list its cards show (src-tauri/src/home.rs) */
+  homeDashboard: () => invoke<HomeDash>("home_dashboard"),
   /** off Local's dashboard until the book is opened again (or back on it) */
   setAside: (id: number, on: boolean) => invoke<void>("book_set_aside", { id, on }),
   getSetting: (key: string) => invoke<string | null>("get_setting", { key }),
@@ -135,6 +140,16 @@ export const grimmory = {
 
 export const fileUrl = (path: string) => convertFileSrc(path);
 
+/** The words for a book that didn't open: why its file can't be read when it can't, else what the reader said,
+ *  named as a file that may be damaged. Never a bare error number. */
+export async function openFailure(book: { path: string; format: string }, err: unknown): Promise<string> {
+  const why = await api.whyUnreadable(book.path).catch(() => null);
+  if (why) return why;
+  const said = (err instanceof Error ? err.message : String(err)).replace(/\.$/, "");
+  const kind = book.format.toUpperCase();
+  return `Katana couldn't read this ${kind} file (${said}). The file may be damaged, or not really a ${kind}: try another copy of the book.`;
+}
+
 /** A Grimmory cover, fetched once and kept on this PC (the kcover protocol in Rust). */
 export const gcoverUrl = (id: number, v: number | null) => convertFileSrc(`${id}-${v ?? 0}`, "kcover");
 
@@ -146,13 +161,17 @@ export const gFormat = (b: { fileType: string | null; fileName: string | null })
   if (b.fileType === "CBX") return ext && ext.length <= 4 ? ext : "CBZ";
   return b.fileType ?? ext ?? "";
 };
-export const gReadable = (b: { fileType: string | null; fileName: string | null }) =>
-  G_READABLE.has((b.fileType ?? "").toUpperCase()) && gFormat(b) !== "CBR" && gFormat(b) !== "CB7";
+// round 3: the Desk downloads and opens Grimmory's CBX comics of every kind (.cbz, .cbr, .cbt, .cb7)
+export const gReadable = (b: { fileType: string | null; fileName: string | null }) => G_READABLE.has((b.fileType ?? "").toUpperCase());
 
-/** Formats the reader opens in this version (foliate-js). PDF and DjVu come in milestone 6. */
-export const READABLE = new Set(["epub", "mobi", "azw3", "azw", "fb2", "fbz", "cbz", "cbr", "pdf", "djvu"]);
+/** Formats the reader opens in this version (foliate-js, and the page view for PDF, DjVu and comics). */
+export const READABLE = new Set(["epub", "mobi", "azw3", "azw", "fb2", "fbz", "cbz", "cbr", "cbt", "cb7", "pdf", "djvu"]);
 
-export const BOOK_EXTENSIONS = ["epub", "mobi", "azw3", "azw", "fb2", "fbz", "zip", "cbz", "cbr", "pdf", "djvu", "djv"];
+/** Comics: pictures as pages (round 3 adds .cbt, a TAR, and .cb7, a 7z). */
+export const COMIC_FORMATS = new Set(["cbz", "cbr", "cbt", "cb7"]);
+
+// .prc: a Mobipocket book inside opens as MOBI (an old PalmDOC .prc stays unreadable, the Desk says so)
+export const BOOK_EXTENSIONS = ["epub", "mobi", "azw3", "azw", "prc", "fb2", "fbz", "zip", "cbz", "cbr", "cbt", "cb7", "pdf", "djvu", "djv"];
 
 // ---------- milestone 7 ----------
 

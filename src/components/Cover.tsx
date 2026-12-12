@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Book, GBook } from "../lib/api";
-import { bookKey, fileUrl, gcoverUrl } from "../lib/api";
+import { COMIC_FORMATS, bookKey, fileUrl, gcoverUrl } from "../lib/api";
 import { useStore } from "../lib/store";
 
 /** A custom cover given on this PC (Change cover), looked up under the book's own key and its twin's. */
@@ -47,7 +47,7 @@ type Props = { book: Book; size?: "" | "l" | "m" | "s" | "xs"; progress?: boolea
 
 export function Cover({ book, size = "", progress = true }: Props) {
   const custom = useCustom([bookKey(book), book.grimmoryId != null ? `g:${book.grimmoryId}` : null, `b:${book.id}`]);
-  const comic = book.format === "cbz" || book.format === "cbr";
+  const comic = COMIC_FORMATS.has(book.format);
   const frac = book.fraction ?? 0;
   const base = size === "l" ? 11 : size === "m" ? 8 : 15;
   const pr = progress && frac > 0.004 && frac < 0.995 && (

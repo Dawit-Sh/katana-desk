@@ -1,0 +1,594 @@
+/* Home (the start page, 2026-12-05): the approved board's Dashboard (katana-dashboard.html v5), ported 1 to 1.
+   Its surfaces come from the app's theme (--k-*), so it sits in all eight themes; its six colours sit on top.
+   Every class starts with kh- (Home's own: the app has its own .bk, .chip, .heat, .pill, .search...). */
+
+/* The board's type, bundled (vercel/geist-font v1.9.2 variable fonts as WOFF2, SIL OFL 1.1: assets/fonts/OFL.txt). */
+@font-face { font-family: "Geist"; src: url("../assets/fonts/Geist-Variable.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap }
+@font-face { font-family: "Geist Mono"; src: url("../assets/fonts/GeistMono-Variable.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap }
+
+.kh {
+  flex: 1; min-width: 0; min-height: 0; display: flex; position: relative;
+  --kh-bg: var(--k-bg);
+  --kh-panel: color-mix(in srgb, var(--k-sc) 42%, var(--k-bg));
+  --kh-panel2: color-mix(in srgb, var(--k-sc) 85%, var(--k-bg));
+  --kh-line: color-mix(in srgb, var(--k-sch) 65%, var(--k-bg));
+  --kh-faint: color-mix(in srgb, var(--k-sch) 85%, var(--k-bg));
+  --kh-ink: var(--k-on);
+  --kh-mute: var(--k-dim);
+  --kh-pc: var(--kh-ink);
+  --kh-ph: #ff9a3c; --kh-lime: #c8f26a; --kh-pink: #ff7ab8; --kh-blue: #3d6bff; --kh-cyan: #59dde6;
+  --kh-s-new: #ff9a3c; --kh-s-ing: #59dde6; --kh-s-ed: #c8f26a;
+  --kh-up-c: #3fc27a; --kh-down-c: #ff8a6b;
+  --kh-g1: #7fd35a; --kh-g2: #2f8f2a; --kh-g3: #17561a;
+  --kh-all: color-mix(in srgb, var(--kh-pc) 45%, var(--kh-ph));
+  --kh-pf0: #ecebe7; --kh-pf1: #a9a6a0; --kh-pf2: #6e6c69; --kh-pf3: #48474c;
+  --kh-pt0: #111; --kh-pt1: #111; --kh-pt2: #fff; --kh-pt3: #fff;
+  --kh-shadow: rgba(0, 0, 0, .35);
+  --kh-sans: Geist, Inter, "Manrope Variable", Manrope, "Segoe UI", system-ui, sans-serif;
+  --kh-mono: "Geist Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  background: var(--kh-bg); color: var(--kh-ink); font: 14px/1.4 var(--kh-sans);
+}
+:root[data-tone="light"] .kh {
+  --kh-bg: color-mix(in srgb, var(--k-sch) 55%, var(--k-bg));
+  --kh-panel: color-mix(in srgb, var(--k-surface) 50%, #fff);
+  --kh-panel2: color-mix(in srgb, var(--k-sc) 60%, var(--kh-panel));
+  --kh-line: color-mix(in srgb, var(--k-outv) 55%, var(--kh-panel));
+  --kh-faint: color-mix(in srgb, var(--k-outv) 35%, var(--kh-panel));
+  --kh-ph: #f07a12; --kh-lime: #7cb518; --kh-cyan: #14a7b3;
+  --kh-s-new: #f07a12; --kh-s-ing: #14a7b3; --kh-s-ed: #6aa214;
+  --kh-up-c: #13894a; --kh-down-c: #c2410c;
+  --kh-pf0: #2b2a2e; --kh-pf1: #626166; --kh-pf2: #9a9894; --kh-pf3: #d3d0ca;
+  --kh-pt0: #fff; --kh-pt1: #fff; --kh-pt2: #fff; --kh-pt3: #fff;
+  --kh-shadow: rgba(40, 30, 20, .18);
+}
+.kh *, .kh *::before, .kh *::after { box-sizing: border-box; min-width: 0 }
+/* zero-specificity so every button class (.kh-day, .kh-link, .kh-bchip...) keeps its own colour and font */
+:where(.kh) button { font: inherit; color: inherit }
+.kh :focus-visible { outline: 2px solid var(--kh-ink); outline-offset: 2px }
+.kh.kh-dragging, .kh.kh-dragging * { cursor: grabbing !important; user-select: none }
+
+.kh-scroll { flex: 1; min-width: 0; overflow: auto; transition: margin-right .2s; scrollbar-gutter: stable }
+.kh-scroll.with-sheet { margin-right: 412px }
+.kh-scroll::-webkit-scrollbar { width: 12px }
+.kh-scroll::-webkit-scrollbar-thumb { background: var(--k-schh); border-radius: 6px; border: 3px solid var(--kh-bg) }
+.kh-in { max-width: 1560px; margin: 0 auto; padding: 22px 26px 28px; display: flex; flex-direction: column; gap: 14px; container-type: inline-size }
+.kh-wait { height: 60vh }
+
+.kh-mono { font-family: var(--kh-mono) }
+.kh-mute { color: var(--kh-mute) }
+.kh-small { font-size: 13px; line-height: 1.45 }
+.kh-13 { font-size: 13px }
+.kh-125 { font-size: 12.5px }
+.kh-ell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.kh-clk { cursor: pointer }
+.kh-up { color: var(--kh-up-c) }
+.kh-down { color: var(--kh-down-c) }
+
+/* ---------- the top: hello, period, layout, colour ---------- */
+.kh-top { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap }
+.kh-hello { min-width: 0 }
+.kh-top h2 { font-size: 38px; line-height: 1.05; letter-spacing: -.02em; margin: 0; font-weight: 800; white-space: nowrap }
+.kh-meta { color: var(--kh-mute); margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.kh-meta b { color: var(--kh-ink); font-weight: 600 }
+.kh-tools { display: flex; gap: 8px; align-items: center }
+.kh-aseg, .kh-lay { display: inline-flex; background: var(--kh-panel); box-shadow: 0 0 0 1px var(--kh-line); border-radius: 12px; padding: 3px; gap: 2px }
+.kh-aseg button, .kh-lay button { all: unset; cursor: pointer; height: 30px; padding: 0 12px; border-radius: 9px; color: var(--kh-mute); font-weight: 500; display: inline-flex; align-items: center; gap: 6px; transition: background .15s, color .15s }
+.kh-aseg button:hover, .kh-lay button:hover { color: var(--kh-ink) }
+.kh-aseg button[aria-pressed=true], .kh-lay button[aria-pressed=true] { background: var(--kh-ink); color: var(--kh-bg) }
+.kh-aseg button:focus-visible, .kh-lay button:focus-visible { outline: 2px solid var(--kh-ink); outline-offset: 1px }
+.kh-lay button { padding: 0 9px }
+.kh-lay button svg { width: 16px; height: 16px; flex: none }
+.kh-lay button span { display: none }
+.kh-lay button[aria-pressed=true] span { display: inline }
+.kh-palbox { position: relative }
+.kh-pal { all: unset; cursor: pointer; width: 36px; height: 36px; border-radius: 12px; display: grid; place-items: center; background: var(--kh-panel); box-shadow: 0 0 0 1px var(--kh-line) }
+.kh-pal:hover { box-shadow: 0 0 0 1px var(--kh-mute) }
+.kh-pal:focus-visible { outline: 2px solid var(--kh-ink); outline-offset: 2px }
+.kh-pal i, .kh-swb i { width: 16px; height: 16px; border-radius: 50%; display: block; background: linear-gradient(135deg, var(--kh-g1), var(--kh-g2)) }
+.kh-palpop { position: absolute; right: 0; top: 44px; z-index: 25; width: 236px; background: var(--kh-panel); border-radius: 14px; box-shadow: 0 0 0 1px var(--kh-line), 0 18px 40px var(--kh-shadow); padding: 10px; animation: kh-pop .16s both }
+.kh-palpop .kh-lab { margin: 2px 4px 8px }
+.kh-swg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px }
+.kh-swb { all: unset; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 8px 4px; border-radius: 10px; font-size: 12px; color: var(--kh-mute) }
+.kh-swb i { width: 22px; height: 22px }
+.kh-swb:hover { background: var(--kh-panel2); color: var(--kh-ink) }
+.kh-swb[aria-pressed=true] { box-shadow: inset 0 0 0 1.5px var(--kh-ink); color: var(--kh-ink) }
+.kh-swb:focus-visible { outline: 2px solid var(--kh-ink) }
+@keyframes kh-pop { from { opacity: 0; transform: translateY(12px) scale(.98) } }
+
+/* ---------- cards ---------- */
+.kh-row { display: grid; gap: 14px }
+.kh-stack { align-content: start }
+.kh-card { background: var(--kh-panel); border-radius: 16px; box-shadow: 0 0 0 1px var(--kh-line); padding: 16px; position: relative }
+/* review round 2: no empty band inside a card. A card a taller neighbour stretches grows its main visual instead:
+   the month pills, the heat cells, the timeline's rows, the top list's rows; .kh-spread spreads its sections */
+.kh-card.kh-fill { display: flex; flex-direction: column }
+.kh-fill.kh-spread { justify-content: space-between }
+.kh-fill > .kh-pills { flex: 1 1 auto; height: auto; min-height: var(--plh, 150px) }
+.kh-fill > .kh-tops.kh-grow { flex: 1 1 auto; justify-content: space-between }
+.kh-fill > .kh-heat2 { flex: 1 1 auto }
+.kh-fill > .kh-heat2 .kh-t { align-self: stretch }
+.kh-fill > .kh-tl { flex: 1 1 auto; align-content: space-between }
+.kh-pebl .kh-lst { flex: 1 1 auto; justify-content: space-evenly }
+.kh-ch { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; gap: 8px }
+.kh-lab { font: 500 12px var(--kh-mono); color: var(--kh-mute); letter-spacing: .03em; text-transform: uppercase }
+.kh-lab11 { font-size: 11px }
+.kh-h4 { font-weight: 700; font-size: 18px; margin-top: 2px; letter-spacing: -.01em }
+.kh-go { all: unset; cursor: pointer; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--kh-panel2); box-shadow: 0 0 0 1px var(--kh-line); color: var(--kh-ink); flex: none; transition: background .15s, color .15s }
+.kh-go:hover { background: var(--kh-ink); color: var(--kh-bg) }
+.kh-go:focus-visible { outline: 2px solid var(--kh-ink); outline-offset: 2px }
+.kh-go svg { width: 14px; height: 14px }
+.kh-legend { display: flex; gap: 14px; font-size: 12px; color: var(--kh-mute); align-items: center; flex-wrap: wrap; justify-content: flex-end }
+.kh-legend > span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap }
+.kh-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none }
+.kh-empty { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; padding: 6px 0; color: var(--kh-mute); font-size: 13.5px; line-height: 1.45 }
+.kh-empty b { color: var(--kh-ink); font-size: 16px }
+.kh-empty .kh-open { margin-top: 8px }
+.kh-link { all: unset; cursor: pointer; font-size: 12px; color: var(--kh-mute); text-decoration: underline; text-underline-offset: 2px }
+.kh-link:hover { color: var(--kh-ink) }
+.kh-dlink { all: unset; cursor: pointer; font-size: 12px; color: var(--kh-mute); padding: 2px 4px; border-radius: 6px }
+.kh-dlink:hover { color: var(--kh-ink); background: var(--kh-panel2) }
+.kh-tipbox { position: fixed; left: 0; top: 0; pointer-events: none; background: #f4f2ee; color: #111; font: 500 12px "Geist Mono", "Cascadia Mono", Consolas, monospace; padding: 6px 9px; border-radius: 8px; z-index: 1000; max-width: 340px; display: none; box-shadow: 0 8px 24px rgba(0, 0, 0, .35); line-height: 1.35; will-change: transform }
+
+/* ---------- figures (ref 1) ---------- */
+.kh-kpirow { grid-template-columns: repeat(4, minmax(0, 1fr)) }
+.kh-kpi .kh-v { font: 600 30px/1 var(--kh-mono); letter-spacing: -.03em; margin: 4px 0 0; white-space: nowrap }
+.kh-kpi .kh-v small { font: 500 13px var(--kh-sans); color: var(--kh-mute); margin-left: 6px; letter-spacing: 0 }
+.kh-spark, .kh-fin { position: absolute; right: 16px; top: 30px; display: flex; align-items: flex-end; gap: 3px; height: 34px }
+.kh-spark i { width: 2px; background: var(--kh-mute); border-radius: 2px; opacity: .55 }
+.kh-spark i.hi { background: var(--kh-ink); opacity: 1 }
+.kh-fin { gap: 5px }
+.kh-fin i { width: 6px; border-radius: 3px; background: var(--kh-mute); opacity: .55 }
+.kh-fin i.hi { opacity: 1 }
+.kh-fin i.hi { background: var(--kh-ink) }
+.kh-kring { position: absolute; right: 16px; top: 26px }
+.kh-kpi .kh-foot { display: flex; justify-content: space-between; gap: 8px; border-top: 1px solid var(--kh-line); margin: 14px -16px -16px; padding: 9px 16px; font-size: 12px; color: var(--kh-mute); background: var(--kh-panel2); border-radius: 0 0 16px 16px; white-space: nowrap }
+.kh-kpi .kh-foot span { overflow: hidden; text-overflow: ellipsis }
+.kh-kpi .kh-foot .kh-up { color: var(--kh-up-c) }
+.kh-ticks { position: absolute; right: 14px; top: 22px }
+.kh-bignums { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 0 }
+.kh-bignums > div { padding: 18px 20px; border-left: 1px solid var(--kh-line) }
+.kh-bignums > div:first-child { border-left: 0 }
+.kh-bignums .kh-n { font: 600 38px/1 var(--kh-mono); letter-spacing: -.04em; white-space: nowrap; margin: 10px 0 8px }
+.kh-bignums .kh-n small { font: 500 14px var(--kh-sans); color: var(--kh-mute); margin-left: 6px; letter-spacing: 0 }
+.kh-bignums .kh-c2 { font-size: 12.5px }
+
+/* ---------- continue reading (ref 6) ---------- */
+.kh-herocard { display: flex; flex-direction: column }
+.kh-hero { display: grid; grid-template-columns: 140px 1fr; gap: 18px }
+.kh-cov { border-radius: 10px; overflow: hidden; background: var(--kh-faint); aspect-ratio: 2/3; box-shadow: 0 8px 24px var(--kh-shadow) }
+.kh-cov img { width: 100%; height: 100%; object-fit: cover; display: block; -webkit-user-drag: none }
+.kh-dcov { display: flex; align-items: flex-start; padding: 8% 9%; overflow: hidden }
+.kh-dcov b { font-size: clamp(5px, 1.1em, 13px); font-weight: 700; line-height: 1.15; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; font-family: var(--font-book, serif) }
+.kh-h3 { font-size: 26px; line-height: 1.08; letter-spacing: -.02em; margin: 2px 0 4px; font-weight: 700; overflow-wrap: anywhere }
+.kh-where { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--kh-mute) }
+.kh-prog { height: 6px; border-radius: 9px; background: var(--kh-faint); overflow: hidden; margin: 12px 0 6px }
+.kh-prog i { display: block; height: 100%; background: var(--kh-ink); border-radius: 9px }
+.kh-hstats { display: flex; gap: 22px; margin-top: 10px; flex-wrap: wrap }
+.kh-hstats b { display: block; font: 600 18px var(--kh-mono); white-space: nowrap }
+.kh-hstats span { font-size: 12px; color: var(--kh-mute) }
+.kh-open { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; margin-top: 12px; background: var(--kh-ink); color: var(--kh-bg) !important; padding: 9px 16px; border-radius: 999px; font-weight: 600; white-space: nowrap }
+.kh-open:hover { opacity: .88 }
+.kh-open:focus-visible, .kh-ghost:focus-visible { outline: 2px solid var(--kh-ink); outline-offset: 2px }
+.kh-ghost { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; margin-top: 12px; padding: 8px 15px; border-radius: 999px; font-weight: 600; box-shadow: inset 0 0 0 1.5px var(--kh-line); color: var(--kh-ink); white-space: nowrap }
+.kh-ghost:hover { box-shadow: inset 0 0 0 1.5px var(--kh-ink) }
+.kh-ghost[disabled] { opacity: .5; cursor: default }
+.kh-btns { display: flex; gap: 10px; flex-wrap: wrap }
+.kh-pastels { display: grid; gap: 10px; margin-top: auto; padding-top: 14px }
+.kh-pcard { border-radius: 14px; padding: 12px; color: #141414; display: grid; grid-template-columns: 44px 1fr; gap: 10px; cursor: pointer; transition: transform .15s; align-items: start }
+.kh-pcard:hover { transform: translateY(-2px) }
+.kh-pcard:focus-visible { outline: 2px solid var(--kh-ink); outline-offset: 2px }
+.kh-pcard .kh-cov { box-shadow: none; border-radius: 6px }
+.kh-pcard b { font-size: 14px; line-height: 1.15; font-weight: 700; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere }
+.kh-pcard small { font-size: 11px; opacity: .7 }
+.kh-segs { display: flex; gap: 3px; margin-top: 7px }
+.kh-segs i { flex: 1; height: 5px; border-radius: 4px; background: rgba(0, 0, 0, .16) }
+.kh-segs i.on { background: #141414 }
+.kh-segs7 { width: 110px; margin: 0 }
+
+/* "Your days with it": the pages already read, never the next ones */
+.kh-bdays { margin-top: 14px; border-top: 1px solid var(--kh-line); padding-top: 12px }
+.kh-sh { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 8px }
+.kh-ln { display: inline-block; width: 12px; height: 0; border-top: 1.5px solid var(--kh-ink); opacity: .45 }
+.kh-bdg { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 20px; align-items: stretch }
+.kh-bdc { position: relative; height: 100px }
+.kh-bdc svg { position: absolute; left: 0; right: 0; top: 16px; bottom: 16px; width: 100%; height: calc(100% - 32px) }
+.kh-bdcols { position: absolute; left: 0; right: 0; top: 16px; bottom: 16px; display: grid; gap: 4px }
+.kh-bdcol { all: unset; cursor: pointer; display: flex; flex-direction: column; justify-content: flex-end; align-items: stretch; border-radius: 5px; padding: 0 3px; transition: background .15s }
+.kh-bdcol:hover { background: color-mix(in srgb, var(--kh-ink) 7%, transparent) }
+.kh-bdcol:focus-visible { outline: 2px solid var(--kh-ink); outline-offset: 1px }
+.kh-bdcol i { display: block; border-radius: 3px; min-height: 3px }
+.kh-bdcol i + i { margin-top: 2px }
+.kh-bdcol i.nil { height: 3px; background: var(--kh-faint); border-radius: 2px }
+.kh-bdx { position: absolute; left: 0; right: 0; bottom: 0; display: grid; gap: 4px; font: 500 10px var(--kh-mono); color: var(--kh-mute); text-align: center }
+.kh-bdx .now { color: var(--kh-ink); font-weight: 700 }
+.kh-bdend { position: absolute; right: 0; top: 0; line-height: 14px; font: 600 10.5px var(--kh-mono); color: var(--kh-mute) }
+.kh-bdf { display: flex; flex-direction: column; justify-content: space-between; min-width: 118px; max-width: 150px; gap: 4px }
+.kh-bdf b { display: block; font: 600 15px var(--kh-mono); white-space: nowrap }
+.kh-bdf span { font-size: 11.5px; color: var(--kh-mute) }
+
+/* ---------- today's goal (ref 3) ---------- */
+.kh-goal { background: radial-gradient(120% 90% at 20% 0%, var(--kh-g1) 0%, var(--kh-g2) 45%, var(--kh-g3) 100%); color: #fff; box-shadow: none }
+.kh-goal .kh-lab { color: rgba(255, 255, 255, .75) }
+.kh-pill { all: unset; cursor: pointer; font-size: 12px; border: 1px solid rgba(255, 255, 255, .35); border-radius: 999px; padding: 3px 10px; background: rgba(255, 255, 255, .12); color: #fff !important; white-space: nowrap }
+.kh-pill:hover { background: rgba(255, 255, 255, .24) }
+.kh-pill:focus-visible { outline: 2px solid #fff; outline-offset: 2px }
+.kh-gauge { width: 100%; max-height: 150px; display: block }
+.kh-gt1 { font: 700 27px var(--kh-sans); fill: #fff }
+.kh-gt2 { font: 400 10px var(--kh-sans); fill: rgba(255, 255, 255, .85) }
+.kh-glass { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; background: rgba(255, 255, 255, .12); border: 1px solid rgba(255, 255, 255, .28); border-radius: 12px; padding: 10px 12px; margin-top: 6px }
+.kh-glass b { display: block; font: 600 17px var(--kh-mono) }
+.kh-glass span { font-size: 11.5px; opacity: .8 }
+.kh-gpick { position: relative }
+/* the goal picker: one 14px margin all round, the label and the chip boxes on it; the box is as wide as its widest chip
+   row, so "120 min" never wraps (2026-12-06, his note: the padding wasn't equal and 120 min broke in two) */
+.kh-gpop { position: absolute; right: 0; top: calc(100% + 8px); z-index: 25; width: max-content; background: var(--kh-panel); color: var(--kh-ink); border-radius: 14px; box-shadow: 0 0 0 1px var(--kh-line), 0 18px 40px var(--kh-shadow); padding: 14px; animation: kh-pop .16s both }
+.kh-gpop .kh-lab { color: var(--kh-mute); margin: -1px 0 10px; line-height: 1 }
+.kh-gpg { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px }
+.kh-gpg button { all: unset; cursor: pointer; text-align: center; padding: 7px 10px; border-radius: 8px; font: 500 12px var(--kh-mono); color: var(--kh-mute); white-space: nowrap; background: var(--kh-panel2) }
+/* every chip shows its box, so the 14px margin reads the same on all four sides whichever goal is picked */
+.kh-gpg button:hover { color: var(--kh-ink); box-shadow: inset 0 0 0 1px var(--kh-line) }
+.kh-gpg button[aria-pressed=true] { background: var(--kh-ink); color: var(--kh-bg) }
+/* Custom: any whole minutes from 5 to 600, under the buttons on the same 14px margin; a ring while it's the goal */
+.kh-gcus { display: flex; align-items: center; gap: 8px; height: 30px; margin-top: 4px; padding: 0 4px 0 10px; border-radius: 8px; background: var(--kh-panel2); font: 500 12px var(--kh-mono); color: var(--kh-mute) }
+.kh-gcus input { all: unset; flex: 1; min-width: 0; color: var(--kh-ink); font: inherit; cursor: text }
+.kh-gcus input::placeholder { color: var(--kh-mute); opacity: 1 }
+.kh-gcus:focus-within, .kh-gcus.on { box-shadow: inset 0 0 0 1.5px var(--kh-ink) }
+.kh-gcus.bad { box-shadow: inset 0 0 0 1.5px #e5484d }
+.kh-gcus button { all: unset; cursor: pointer; height: 22px; padding: 0 10px; border-radius: 6px; background: var(--kh-ink); color: var(--kh-bg); font: 600 11.5px var(--kh-mono) }
+.kh-gcus button:focus-visible { outline: 2px solid var(--kh-ink); outline-offset: 2px }
+.kh-ghint { margin-top: 6px; font: 500 11.5px var(--kh-mono); color: #e5484d }
+
+/* ---------- PC and phone (ref 3) ---------- */
+.kh-split { display: flex; gap: 6px; margin: 12px 0 8px }
+.kh-split i { height: 10px; border-radius: 9px }
+.kh-split110 { width: 110px; margin: 0 }
+.kh-splitpct { display: flex; justify-content: space-between; font-size: 12px; color: var(--kh-mute) }
+.kh-two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px }
+.kh-two b { font: 600 22px var(--kh-mono); display: block; white-space: nowrap }
+.kh-two span { font-size: 13px }
+.kh-small3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; border-top: 1px solid var(--kh-line); margin-top: 12px; padding-top: 10px }
+.kh-small3 b { font: 600 15px var(--kh-mono); display: block }
+.kh-small3 b.kh-nw { white-space: nowrap } /* a figure never breaks inside ("22 h 59 m") */
+.kh-small3 span { font-size: 11.5px; color: var(--kh-mute) }
+.kh-hsum { row-gap: 10px; margin-top: 12px }
+
+/* ---------- the year grid (ref 2's rounded tiles) ---------- */
+.kh-heatcard { display: flex; flex-direction: column }
+.kh-heatbox { flex: 1 1 auto; position: relative; min-height: 172px }
+.kh-heatbox.short { min-height: 150px }
+.kh-heatfill { position: absolute; inset: 0 }
+.kh-hstrip { margin-top: 10px }
+.kh-hst { display: grid; gap: 4px; grid-auto-rows: 22px; align-items: stretch }
+.kh-hst .kh-hd { align-self: center }
+.kh-hsx { display: grid; gap: 4px; margin-top: 4px; font: 500 10px var(--kh-mono); color: var(--kh-mute); white-space: nowrap }
+.kh-hsx span { overflow: visible }
+.kh-heatm { display: grid; gap: 4px; font: 500 10.5px var(--kh-mono); color: var(--kh-mute); margin-bottom: 4px; height: 14px }
+.kh-heatm span { white-space: nowrap; overflow: visible }
+.kh-heat { display: grid; gap: 4px; align-items: stretch }
+.kh-heat .kh-hd { align-self: center }
+.kh-t { display: block; height: 100%; border-radius: 6px; position: relative }
+.kh-t.none { background: transparent }
+.kh-t.on { cursor: pointer }
+.kh-t.on:hover { outline: 2px solid var(--kh-ink); outline-offset: 1px; z-index: 2 }
+.kh-hd { font: 500 10.5px var(--kh-mono); color: var(--kh-mute); white-space: nowrap }
+/* when you read: two weeks across, two-hour slots down (the board's heat()) */
+.kh-heat2 { display: grid; gap: 4px; align-items: center }
+.kh-heat2 .kh-t { height: auto; border-radius: 5px }
+.kh-dd { font: 500 10.5px var(--kh-mono); color: var(--kh-mute); text-align: center; padding-top: 4px; line-height: 1.25; white-space: nowrap }
+
+/* ---------- today's sittings (ref 4's barcode) ---------- */
+.kh-sitn { display: flex; gap: 22px; margin-bottom: 10px }
+.kh-sitn b { font-size: 22px; font-weight: 600 }
+.kh-sitn .kh-mute { font-size: 13px }
+.kh-code { position: relative; height: 56px; border-radius: 8px; background: var(--kh-faint); overflow: hidden }
+.kh-code i { position: absolute; top: 0; bottom: 0; border-radius: 2px }
+.kh-code i[data-tip]:hover { filter: brightness(1.25) }
+.kh-code i.kh-gl { width: 1px; background: var(--kh-line); opacity: .7; border-radius: 0 }
+.kh-sits { display: flex; flex-direction: column; gap: 2px; margin-top: 12px; border-top: 1px solid var(--kh-line); padding-top: 8px }
+.kh-sit { display: grid; grid-template-columns: 8px 92px minmax(0, 1fr) auto; gap: 10px; align-items: center; font-size: 13px; padding: 5px 4px; border-radius: 8px; cursor: pointer }
+.kh-sit:hover { background: var(--kh-panel2) }
+.kh-sit.off { cursor: default }
+.kh-sit.off:hover { background: none }
+.kh-sit b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.kh-sit .kh-mono { font-size: 12px; white-space: nowrap }
+.kh-axis { display: flex; justify-content: space-between; font: 500 10.5px var(--kh-mono); color: var(--kh-mute); margin-top: 6px }
+
+/* ---------- reading time as squares (ref 1's dot matrix): fills its card ---------- */
+.kh-dmcard { display: flex; flex-direction: column }
+.kh-dmwrap { flex: 1; display: grid; grid-template-columns: 34px minmax(0, 1fr); grid-template-rows: minmax(var(--dmh, 180px), 1fr) auto; column-gap: 6px }
+.kh-dmy { grid-row: 1; grid-column: 1; display: flex; flex-direction: column; justify-content: space-between; font: 500 10.5px var(--kh-mono); color: var(--kh-mute); text-align: right; line-height: 1; white-space: nowrap }
+.kh-dm { grid-row: 1; grid-column: 2; display: grid; gap: 3px }
+.kh-c { display: grid; grid-template-rows: repeat(12, minmax(0, 1fr)); gap: 3px; border-radius: 3px; cursor: pointer }
+.kh-c.dim { opacity: .45 }
+.kh-c i { border-radius: 2px; background: var(--kh-faint) }
+.kh-c i.sq-pc { background: var(--kh-pc) }
+.kh-c i.sq-ph { background: var(--kh-ph) }
+.kh-c i.sq-all { background: var(--kh-all) }
+.kh-c:hover i:not(.sq-pc):not(.sq-ph):not(.sq-all) { background: var(--kh-line) }
+.kh-c:hover { box-shadow: 0 0 0 1.5px var(--kh-mute) }
+.kh-c:not([role]) { cursor: default }
+.kh-dmx { grid-row: 2; grid-column: 2; display: grid; gap: 3px; font: 500 10.5px var(--kh-mono); color: var(--kh-mute); margin-top: 6px; text-align: center; white-space: nowrap }
+
+/* ---------- most read (ref 5) ---------- */
+.kh-tops { display: flex; flex-direction: column; gap: 9px }
+.kh-tp { display: grid; grid-template-columns: 34px 1fr auto; gap: 10px; align-items: center; cursor: pointer; padding: 3px; border-radius: 10px }
+.kh-tp:hover { background: var(--kh-panel2) }
+.kh-tp .kh-cov { border-radius: 5px; box-shadow: none }
+.kh-tp b { font-size: 13.5px; font-weight: 600; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.kh-tp small { color: var(--kh-mute); font-size: 11.5px; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.kh-tm { font: 600 13px var(--kh-mono); text-align: right; white-space: nowrap }
+.kh-tm small { display: block; font-weight: 500 }
+
+/* ---------- hours each month (ref 5's pills) ---------- */
+.kh-pills { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 7px; height: 150px; align-items: end; position: relative; margin-top: 30px }
+.kh-pl { all: unset; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; border-radius: 999px; background: var(--kh-faint); position: relative; cursor: pointer }
+.kh-pl:focus-visible { outline: 2px solid var(--kh-ink); outline-offset: 2px }
+.kh-pl i { display: block; border-radius: 999px; background: var(--kh-mute); opacity: .85; transition: background .15s }
+.kh-pl.cur i { background: var(--kh-blue); opacity: 1 }
+.kh-pl:hover i { background: var(--kh-ink); opacity: 1 }
+.kh-pl.cur:hover i { background: var(--kh-blue) }
+.kh-pl.fut { background: color-mix(in srgb, var(--kh-faint) 55%, transparent) }
+.kh-ptip { position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); background: var(--kh-ink); color: var(--kh-bg); font: 500 11px var(--kh-mono); padding: 3px 7px; border-radius: 6px; white-space: nowrap; pointer-events: none }
+.kh-pl.first .kh-ptip, .kh-pl:nth-child(-n+3) .kh-ptip { left: 0; transform: none }
+.kh-pl.last .kh-ptip, .kh-pl:nth-last-child(-n+3) .kh-ptip { left: auto; right: 0; transform: none }
+.kh-plx { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 7px; font: 500 10.5px var(--kh-mono); color: var(--kh-mute); text-align: center; margin-top: 6px }
+
+/* ---------- what fills the library: the pebble pie (ref 2) ---------- */
+.kh-big { font: 700 40px/1 var(--kh-sans); letter-spacing: -.03em }
+.kh-pebc { display: flex; flex-direction: column }
+.kh-pebg { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr); gap: 14px; align-items: stretch }
+.kh-pebl { display: flex; flex-direction: column; min-width: 0 }
+.kh-lst { display: flex; flex-direction: column; gap: 3px; margin-top: 12px; font-size: 13px }
+.kh-lrow { display: flex; justify-content: space-between; gap: 10px; padding: 1px 4px; border-radius: 5px; cursor: pointer; white-space: nowrap }
+.kh-lrow span:last-child { font-family: var(--kh-mono); color: var(--kh-mute); text-align: right }
+.kh-lrow.hl { background: var(--kh-panel2) }
+.kh-lrow span:first-child { overflow: hidden; text-overflow: ellipsis }
+.kh-sw { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 7px; vertical-align: 0 }
+.kh-pie { width: 100%; max-width: 340px; justify-self: center; align-self: center; overflow: visible; display: block }
+.kh-seg { cursor: pointer; transition: opacity .15s, transform .2s cubic-bezier(.2, .8, .2, 1) }
+.kh-pie.hov .kh-seg { opacity: .4 }
+.kh-pie.hov .kh-seg.on { opacity: 1; transform: translate(var(--tx), var(--ty)) }
+.kh-pie text { font: 600 12px var(--kh-sans); pointer-events: none }
+.kh-pebf { display: flex; gap: 16px; margin-top: auto; padding-top: 14px }
+.kh-pebf span { display: block; font-size: 11.5px; color: var(--kh-mute) }
+.kh-pebf b { font: 600 15px var(--kh-mono) }
+
+/* ---------- what you kept (ref 4's bubbles) ---------- */
+.kh-bub { position: relative; height: 150px }
+.kh-bub button { all: unset; cursor: pointer; position: absolute; border-radius: 50%; display: grid; place-items: center; font: 700 20px var(--kh-mono); color: #111 !important; transition: transform .15s }
+.kh-bub button:hover { transform: scale(1.06) }
+.kh-bub button:focus-visible { outline: 2px solid var(--kh-ink); outline-offset: 2px }
+.kh-bubnote { position: absolute; right: 0; top: 8px; width: 46%; font-size: 12.5px; color: var(--kh-mute); line-height: 1.4 }
+
+/* ---------- Shelf ---------- */
+.kh-band2 { display: grid; grid-template-columns: 170px minmax(0, 1fr) 300px; gap: 26px; align-items: center; padding: 20px }
+.kh-h3b { font-size: 42px; line-height: 1.02; letter-spacing: -.03em; margin: 6px 0 6px; font-weight: 800; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden }
+.kh-band2 .kh-where { margin-top: 8px }
+.kh-tickbar { position: relative; margin-top: 14px }
+.kh-tickbar > i { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--kh-panel) }
+.kh-upnext { border-left: 1px solid var(--kh-line); padding-left: 22px; display: flex; flex-direction: column; gap: 6px; align-self: stretch; justify-content: center }
+.kh-un { display: grid; grid-template-columns: 34px 1fr 30px; gap: 10px; align-items: center; padding: 6px; border-radius: 10px; cursor: pointer }
+.kh-un:hover { background: var(--kh-panel2) }
+.kh-un .kh-cov { border-radius: 5px; box-shadow: none }
+.kh-un b { font-size: 13.5px; font-weight: 600; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.kh-un small { color: var(--kh-mute); font-size: 11.5px; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.kh-ring { display: block }
+.kh-shelfh { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 12px; gap: 10px }
+.kh-arrows { display: flex; gap: 6px }
+.kh-arrows button { all: unset; cursor: pointer; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--kh-panel2); box-shadow: 0 0 0 1px var(--kh-line); color: var(--kh-ink) }
+.kh-arrows button:hover:not([disabled]) { background: var(--kh-ink); color: var(--kh-bg) }
+.kh-arrows button[disabled] { opacity: .3; cursor: default }
+.kh-arrows button:focus-visible { outline: 2px solid var(--kh-ink); outline-offset: 2px }
+.kh-arrows svg { width: 14px; height: 14px }
+.kh-shelf { display: flex; gap: 18px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; padding: 8px 14px 18px; margin: -8px -14px -14px; cursor: grab; contain: paint }
+.kh-shelf::-webkit-scrollbar { display: none }
+.kh-shelf.kh-dragging { cursor: grabbing }
+.kh-bk { flex: none; width: 122px; cursor: pointer; user-select: none }
+.kh-bk .kh-cov { box-shadow: 0 5px 14px var(--kh-shadow); transition: transform .18s; will-change: transform }
+.kh-bk:hover .kh-cov { transform: translateY(-4px) }
+.kh-bk b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 13px; line-height: 1.25; font-weight: 600; margin-top: 9px; min-height: 2.5em; overflow-wrap: anywhere }
+.kh-bk small { color: var(--kh-mute); font-size: 11.5px; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.kh-bk .kh-prog { margin: 7px 0 4px; height: 4px }
+.kh-pct { display: flex; align-items: center; gap: 6px; font: 500 11.5px var(--kh-mono); color: var(--kh-mute); white-space: nowrap; overflow: hidden }
+.kh-rl { display: grid; grid-template-columns: 28px minmax(0, 1fr) 54px 74px 64px; gap: 12px; align-items: center; padding: 7px 6px; border-top: 1px solid var(--kh-line); cursor: pointer; border-radius: 8px }
+.kh-ch + .kh-rl { border-top: 0 }
+.kh-rl:hover { background: var(--kh-panel2) }
+.kh-rl .kh-cov { border-radius: 4px; box-shadow: none }
+.kh-rl b { font-size: 13.5px; font-weight: 600; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.kh-rl small { color: var(--kh-mute); font-size: 11.5px; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.kh-chip { font: 500 11px var(--kh-mono); box-shadow: inset 0 0 0 1px var(--kh-line); border-radius: 6px; padding: 2px 6px; color: var(--kh-mute); justify-self: start; white-space: nowrap }
+.kh-m { font: 500 12px var(--kh-mono); color: var(--kh-mute); text-align: right; white-space: nowrap }
+.kh-railring { display: grid; grid-template-columns: 120px 1fr; gap: 16px; align-items: center }
+.kh-rc { position: relative; width: 120px; height: 120px; cursor: pointer; border-radius: 50% }
+.kh-rc > div { position: absolute; inset: 0; display: grid; place-content: center; text-align: center }
+.kh-rc b { font: 600 24px var(--kh-mono); line-height: 1 }
+.kh-rc span { font-size: 11px; color: var(--kh-mute) }
+.kh-rhead { font-weight: 700; font-size: 17px; line-height: 1.2 }
+.kh-rsub { font-size: 13px; margin-top: 4px }
+.kh-rlines { margin-top: 12px }
+.kh-rline { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 10px; padding: 10px 0; border-top: 1px solid var(--kh-line) }
+.kh-rline b { font: 600 20px var(--kh-mono); display: block; line-height: 1.1; white-space: nowrap }
+.kh-rline b.kh-b15 { font-size: 15px }
+.kh-rline > div > span { font-size: 12px; color: var(--kh-mute) }
+.kh-rnote { font-size: 12px; text-align: right; line-height: 1.3 }
+.kh-mini { display: flex; align-items: flex-end; gap: 3px; height: 26px }
+.kh-mini i { width: 5px; border-radius: 2px; background: var(--kh-faint) }
+.kh-mini i.hi { background: var(--kh-cyan) }
+.kh-bchip { all: unset; cursor: pointer; font-size: 12px; padding: 4px 10px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--kh-line); color: var(--kh-mute); white-space: nowrap; flex: none }
+.kh-bchip:hover { color: var(--kh-ink); box-shadow: inset 0 0 0 1px var(--kh-mute) }
+.kh-bchip[aria-pressed=true] { background: var(--kh-ink); color: var(--kh-bg); box-shadow: none }
+.kh-bchip:focus-visible { outline: 2px solid var(--kh-ink); outline-offset: 1px }
+.kh-bchip b { font: 600 11px var(--kh-mono); margin-left: 4px; opacity: .7 }
+.kh-alm { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
+.kh-ac { display: grid; grid-template-columns: 64px 1fr; gap: 12px; padding: 12px; border-radius: 14px; background: var(--kh-panel2); cursor: pointer; align-items: center }
+.kh-ac:hover { box-shadow: 0 0 0 1px var(--kh-mute) }
+.kh-ac .kh-cov { border-radius: 6px; box-shadow: none }
+.kh-ac b { font-size: 14px; font-weight: 700; line-height: 1.2; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere }
+.kh-pc2 { font: 600 30px/1 var(--kh-mono); margin: 8px 0 2px; color: var(--kh-lime) }
+.kh-ac .kh-open { margin-top: 8px; padding: 6px 12px; font-size: 12.5px }
+
+/* ---------- Stats ---------- */
+.kh-slim { display: flex; align-items: center; gap: 14px; padding: 10px 14px 10px 10px }
+.kh-slimcov { width: 36px; flex: none }
+.kh-slim .kh-cov { border-radius: 5px; box-shadow: none }
+.kh-grow { flex: 1; min-width: 0 }
+.kh-slim .kh-grow b { font-weight: 700 }
+.kh-slim > .kh-prog { width: 180px; margin: 0; flex: none }
+.kh-slim .kh-open { margin: 0; padding: 8px 14px }
+.kh-tl { display: grid; grid-template-columns: 64px minmax(0, 1fr) 72px; gap: 7px 12px; align-items: center }
+.kh-day { all: unset; cursor: pointer; font: 500 11.5px var(--kh-mono); color: var(--kh-mute); white-space: nowrap }
+.kh-day:hover, .kh-day.today { color: var(--kh-ink) }
+.kh-tl .kh-code { height: 22px; border-radius: 6px }
+.kh-sum { font: 600 12.5px var(--kh-mono); text-align: right; white-space: nowrap }
+.kh-ax { grid-column: 2; display: flex; justify-content: space-between; font: 500 10.5px var(--kh-mono); color: var(--kh-mute) }
+
+/* ---------- the word web (his Obsidian idea) ---------- */
+.kh-wwc { display: flex; flex-direction: column; height: 100% }
+.kh-wwc > svg.kh-ww { flex: 1 1 auto; min-height: 0 }
+.kh-wwempty { flex: 1; justify-content: center }
+.kh-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px }
+.kh-hrow { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 3px 2px; margin: -3px -2px 0 }
+.kh-hrow::-webkit-scrollbar { display: none }
+.kh-ww { display: block; width: 100%; overflow: visible }
+.kh-ww .stem { fill: none; stroke: var(--kh-mute); stroke-opacity: .38; stroke-width: 1.2 }
+.kh-ww .pap { stroke: var(--kh-mute); stroke-opacity: .55; stroke-width: 1; stroke-linecap: round }
+.kh-ww .seed { cursor: pointer }
+.kh-ww .seed text { font-family: var(--kh-sans); font-weight: 500; fill: var(--kh-ink) }
+.kh-ww .seed .hit { fill: transparent }
+.kh-ww .seed:hover text, .kh-ww .seed.sel text { font-weight: 700 }
+.kh-ww .seed.sel .sd { stroke: var(--kh-ink); stroke-width: 2.5 }
+.kh-ww .sd.s-new { fill: var(--kh-s-new) }
+.kh-ww .sd.s-ing { fill: var(--kh-s-ing) }
+.kh-ww .sd.s-ed { fill: var(--kh-s-ed) }
+.kh-ww .hub { cursor: pointer }
+.kh-ww .hub text { font-family: var(--kh-sans); font-weight: 600; fill: var(--kh-mute) }
+@keyframes kh-seed { from { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(.3) } }
+@keyframes kh-stem { from { stroke-dashoffset: var(--len) } }
+.kh-ww .anim .seed { animation: kh-seed .6s cubic-bezier(.2, .8, .2, 1) both; transform-box: fill-box; transform-origin: center }
+.kh-ww .anim .stem { stroke-dasharray: var(--len); animation: kh-stem .6s cubic-bezier(.2, .8, .2, 1) both }
+.kh-wlegend { display: flex; gap: 12px; font-size: 12px; color: var(--kh-mute); align-items: center; flex-wrap: wrap }
+.kh-wlegend i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 5px; vertical-align: -1px }
+.kh-wwpage { display: flex; flex-direction: column; gap: 12px }
+.kh-wwhead { display: flex; justify-content: space-between; align-items: flex-end; gap: 14px; flex-wrap: wrap }
+.kh-back { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; color: var(--kh-mute); font-weight: 500; margin-bottom: 6px }
+.kh-back:hover { color: var(--kh-ink) }
+.kh-back:focus-visible { outline: 2px solid var(--kh-ink); outline-offset: 2px }
+.kh-h2b { font-size: 34px; font-weight: 800; letter-spacing: -.02em; margin: 0 }
+.kh-wwbar { display: flex; justify-content: space-between; align-items: center; gap: 12px }
+.kh-wwbar .kh-chips { margin: 0; flex: 1 }
+.kh-wwbody { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 14px }
+.kh-canvas { position: relative; height: clamp(420px, calc(100vh - 290px), 640px); border-radius: 16px; background: radial-gradient(circle at 50% 50%, var(--kh-panel2), var(--kh-panel) 70%); box-shadow: 0 0 0 1px var(--kh-line); overflow: hidden; cursor: grab; touch-action: none }
+.kh-canvas.kh-dragging { cursor: grabbing }
+.kh-canvas svg { width: 100%; height: 100% }
+.kh-zoom { position: absolute; right: 12px; bottom: 12px; display: flex; flex-direction: column; gap: 6px }
+.kh-zoom button { all: unset; cursor: pointer; width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center; background: var(--kh-panel); box-shadow: 0 0 0 1px var(--kh-line); color: var(--kh-ink); font: 600 16px var(--kh-mono) }
+.kh-zoom button.kh-fit { font-size: 12px }
+.kh-zoom button:hover { background: var(--kh-ink); color: var(--kh-bg) }
+.kh-hint { position: absolute; left: 14px; bottom: 12px; font-size: 12px; color: var(--kh-mute); pointer-events: none }
+.kh-wpanel { display: flex; flex-direction: column; gap: 10px; align-self: start }
+.kh-word { font: 800 30px/1.05 var(--kh-sans); letter-spacing: -.02em; margin: 4px 0 2px; overflow-wrap: anywhere }
+.kh-mean { font-size: 15px; line-height: 1.45 }
+.kh-stnow { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--kh-ink); padding: 4px 11px 4px 9px; border-radius: 999px; background: var(--kh-panel2); align-self: flex-start }
+.kh-wph { display: grid; grid-template-columns: 54px 1fr; gap: 12px; align-items: center; cursor: pointer; border-radius: 10px }
+.kh-wph .kh-cov { box-shadow: none; border-radius: 6px }
+.kh-wpt { font-size: 16px; display: block; overflow-wrap: anywhere }
+.kh-wlist { display: flex; flex-direction: column; gap: 2px; max-height: 330px; overflow: auto; scrollbar-width: thin }
+.kh-wlist button { all: unset; cursor: pointer; display: grid; grid-template-columns: 10px 1fr auto; gap: 9px; align-items: center; padding: 6px 8px; border-radius: 8px; font-size: 13.5px }
+.kh-wlist button:hover { background: var(--kh-panel2) }
+.kh-wlist small { font: 500 11px var(--kh-mono); color: var(--kh-mute) }
+
+/* ---------- narrower windows: the same cards, fewer columns ---------- */
+@container (max-width: 960px) {
+  .kh-row[data-n="3"] { grid-template-columns: repeat(2, minmax(0, 1fr)) !important }
+  .kh-row[data-n="3"] > :last-child { grid-column: 1 / -1 }
+  .kh-band2 { grid-template-columns: 140px minmax(0, 1fr) }
+  .kh-upnext { grid-column: 1 / -1; border-left: 0; padding-left: 0; border-top: 1px solid var(--kh-line); padding-top: 12px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) }
+  .kh-upnext > .kh-lab { grid-column: 1 / -1 }
+  .kh-h3b { font-size: 34px }
+}
+@container (max-width: 760px) {
+  .kh-row[data-n] { grid-template-columns: minmax(0, 1fr) !important }
+  .kh-row[data-n] > :last-child { grid-column: auto }
+  .kh-kpirow, .kh-bignums { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .kh-bignums > div:nth-child(3) { border-left: 0 }
+  .kh-bignums > div:nth-child(n+3) { border-top: 1px solid var(--kh-line) }
+  .kh-wwbody { grid-template-columns: minmax(0, 1fr) }
+  .kh-top { align-items: flex-start }
+}
+@container (max-width: 620px) {
+  .kh-in { padding: 16px }
+  .kh-top h2 { font-size: 30px }
+  .kh-hero { grid-template-columns: 96px 1fr; gap: 14px }
+  .kh-band2 { grid-template-columns: 96px minmax(0, 1fr); gap: 16px }
+  .kh-upnext { grid-template-columns: minmax(0, 1fr) }
+  .kh-bdg { grid-template-columns: minmax(0, 1fr) }
+  .kh-bdf { flex-direction: row; max-width: none; flex-wrap: wrap }
+  .kh-pastels { grid-template-columns: minmax(0, 1fr) !important }
+  .kh-slim > .kh-prog { display: none }
+  .kh-rl { grid-template-columns: 28px minmax(0, 1fr) 64px }
+  .kh-rl .kh-chip, .kh-rl .kh-m:last-child { display: none }
+  .kh-pebg { grid-template-columns: minmax(0, 1fr) }
+  .kh-pebg .kh-pie { max-width: 240px; justify-self: center }
+  .kh-tools { flex-wrap: wrap }
+}
+
+/* ---------- the six colours (board THEMES): goal gradient, accent, heat, phone, highlight; dark, then light ---------- */
+.kh[data-col="lime"] { --kh-g1: #7fd35a; --kh-g2: #2f8f2a; --kh-g3: #17561a; --kh-lime: #c8f26a; --kh-pink: #ff7ab8; --kh-ph: #ff9a3c; --kh-blue: #3d6bff }
+:root[data-tone="light"] .kh[data-col="lime"] { --kh-lime: #7cb518; --kh-pink: #ff7ab8; --kh-ph: #f07a12; --kh-blue: #3d6bff }
+.kh-swb[data-sw="lime"] i { background: linear-gradient(135deg, #7fd35a, #2f8f2a) }
+.kh[data-col="ocean"] { --kh-g1: #6fb4ff; --kh-g2: #2563eb; --kh-g3: #13307a; --kh-lime: #7cc4ff; --kh-pink: #4fa3ff; --kh-ph: #ff9a3c; --kh-blue: #c8f26a }
+:root[data-tone="light"] .kh[data-col="ocean"] { --kh-lime: #1f78d1; --kh-pink: #2b7fe0; --kh-ph: #f07a12; --kh-blue: #6aa214 }
+.kh-swb[data-sw="ocean"] i { background: linear-gradient(135deg, #6fb4ff, #2563eb) }
+.kh[data-col="rose"] { --kh-g1: #ff9cc8; --kh-g2: #e0457f; --kh-g3: #7a1440; --kh-lime: #ff9cc8; --kh-pink: #ff6f91; --kh-ph: #ffb347; --kh-blue: #8b7bff }
+:root[data-tone="light"] .kh[data-col="rose"] { --kh-lime: #d63a7d; --kh-pink: #e0457f; --kh-ph: #e8860c; --kh-blue: #6d5ce8 }
+.kh-swb[data-sw="rose"] i { background: linear-gradient(135deg, #ff9cc8, #e0457f) }
+.kh[data-col="ember"] { --kh-g1: #ffbd6b; --kh-g2: #ea6a1f; --kh-g3: #7a2a0c; --kh-lime: #ffbd6b; --kh-pink: #ff8a3d; --kh-ph: #b79cff; --kh-blue: #59dde6 }
+:root[data-tone="light"] .kh[data-col="ember"] { --kh-lime: #d9620f; --kh-pink: #e8620c; --kh-ph: #7b5ce0; --kh-blue: #14a7b3 }
+.kh-swb[data-sw="ember"] i { background: linear-gradient(135deg, #ffbd6b, #ea6a1f) }
+.kh[data-col="violet"] { --kh-g1: #c3adff; --kh-g2: #7048e8; --kh-g3: #2e1a78; --kh-lime: #c3adff; --kh-pink: #a385ff; --kh-ph: #ff9a3c; --kh-blue: #ffd84d }
+:root[data-tone="light"] .kh[data-col="violet"] { --kh-lime: #6d43e0; --kh-pink: #7b5ce0; --kh-ph: #f07a12; --kh-blue: #c99a00 }
+.kh-swb[data-sw="violet"] i { background: linear-gradient(135deg, #c3adff, #7048e8) }
+.kh[data-col="mono"] { --kh-g1: #77777d; --kh-g2: #3a3a40; --kh-g3: #1b1b1e; --kh-lime: #f3f1ed; --kh-pink: #bdbab4; --kh-ph: #8d8a85; --kh-blue: #f3f1ed }
+:root[data-tone="light"] .kh[data-col="mono"] { --kh-lime: #111113; --kh-pink: #6f6c67; --kh-ph: #9a9792; --kh-blue: #111113 }
+.kh-swb[data-sw="mono"] i { background: linear-gradient(135deg, #77777d, #3a3a40) }
+
+/* ---------- round 3: today's goal with the last 7 days, PC and phone per day, what you kept + latest, pie mode ---------- */
+.kh-gbody { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 16px; align-items: end; margin: 2px 0 12px }
+.kh-gg svg { width: 100%; display: block }
+.kh-gwh { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding-right: 36px; font-size: 11.5px; color: rgba(255, 255, 255, .8); margin-bottom: 7px }
+.kh-gwh b { font: 600 12px var(--kh-mono); color: #fff; white-space: nowrap }
+.kh-gbars { position: relative; height: 84px; padding-right: 36px; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; align-items: end }
+.kh-gbar { all: unset; cursor: pointer; height: 100%; display: flex; align-items: flex-end; border-radius: 6px; background: rgba(255, 255, 255, .1); transition: background .15s }
+.kh-gbar i { display: block; width: 100%; border-radius: 6px; background: rgba(255, 255, 255, .5) }
+.kh-gbar.met i { background: #fff }
+.kh-gbar.today i { background: rgba(255, 255, 255, .5); box-shadow: inset 0 0 0 1.5px #fff }
+.kh-gbar.today.met i { background: #fff }
+.kh-gbar:hover { background: rgba(255, 255, 255, .2) }
+.kh-gbar:focus-visible { outline: 2px solid #fff; outline-offset: 1px }
+.kh-gline { position: absolute; left: -2px; right: 0; border-top: 1.5px dashed rgba(255, 255, 255, .85); pointer-events: none }
+.kh-gline span { position: absolute; right: 0; top: -9px; font: 600 10px var(--kh-mono); color: #fff; background: rgba(0, 0, 0, .28); padding: 1px 5px; border-radius: 5px; white-space: nowrap }
+.kh-gx { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; margin-top: 5px; padding-right: 36px; font: 500 10px var(--kh-mono); color: rgba(255, 255, 255, .72); text-align: center }
+.kh-gx span { white-space: nowrap }
+.kh-gx .now { color: #fff; font-weight: 700 }
+.kh-goal .kh-glass span { line-height: 1.3; display: block }
+.kh-dmix { display: flex; gap: 3px; height: 46px; margin-top: 14px }
+.kh-dmix i { flex: 1; display: flex; flex-direction: column; gap: 2px; border-radius: 3px; overflow: hidden; min-width: 2px }
+.kh-dmix i b { display: block; min-height: 0 }
+.kh-dmix i.z { background: var(--kh-panel2) }
+.kh-dmixl { display: flex; justify-content: space-between; gap: 8px; font: 500 10.5px var(--kh-mono); color: var(--kh-mute); margin-top: 5px; white-space: nowrap }
+.kh-kept { display: grid; grid-template-columns: 176px minmax(0, 1fr); gap: 12px; align-items: center }
+.kh-klist { display: flex; flex-direction: column; gap: 2px; min-width: 0 }
+.kh-lab11 { font-size: 10.5px; padding: 0 8px 2px }
+.kh-krow { all: unset; cursor: pointer; display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: 9px; padding: 6px 8px; border-radius: 10px; min-width: 0 }
+.kh-krow:hover { background: var(--kh-panel2) }
+.kh-krow:focus-visible { outline: 2px solid var(--kh-ink); outline-offset: -2px }
+.kh-krow > span { min-width: 0 }
+.kh-krow i { width: 8px; height: 8px; border-radius: 2px; margin-top: 6px }
+.kh-krow b { font-size: 13px; line-height: 1.35; font-weight: 500; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere }
+.kh-krow small { display: block; font: 500 11px var(--kh-mono); color: var(--kh-mute); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.kh-knone { font-size: 12.5px; padding: 6px 8px; line-height: 1.4 }
+.kh-pmode { padding: 2px }
+.kh-pmode button { height: 24px; padding: 0 9px; font-size: 12px; border-radius: 8px }
+.kh-hacts { display: flex; gap: 8px; align-items: center; flex: none }
+.kh-unit { font-size: 20px; font-weight: 600; color: var(--kh-mute) }
+.kh-goal .kh-glass span.kh-gl3 { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere }

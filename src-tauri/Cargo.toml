@@ -15,7 +15,7 @@ tauri-build = { version = "2", features = [] }
 cc = "1"
 
 [dependencies]
-tauri = { version = "2", features = ["protocol-asset"] }
+tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-decorum = "1.1"
 serde = { version = "1", features = ["derive"] }
@@ -36,6 +36,8 @@ flate2 = "1"
 sha2 = "0.10"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
+tauri-plugin-autostart = "2"
+tauri-plugin-single-instance = "2"
 tiny_http = "0.12"
 mdns-sd = "0.13"
 if-addrs = "0.13"

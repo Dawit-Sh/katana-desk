@@ -74,6 +74,29 @@ export function listing(folders: Folder[], books: Book[], place: Place): Listing
   return { crumbs, tiles, books: shown, label };
 }
 
+// round 3 memory fix: Local worked its listing out again on every visit (filters, sorts and splits over every book,
+// ~10 MB of short-lived arrays and strings a visit on 25,000 books); the same books, folders and place give the same
+// listing, so the last one is kept. Read-only: Local only draws it.
+let last: { folders: Folder[]; books: Book[]; key: string; l: Listing } | null = null;
+export function listingOf(folders: Folder[], books: Book[], place: Place): Listing {
+  const key = `${place.folderId ?? ""}|${place.sub.join("/")}`;
+  if (last && last.folders === folders && last.books === books && last.key === key) return last.l;
+  const l = listing(folders, books, place);
+  last = { folders, books, key, l };
+  return l;
+}
+
+const LOCAL = new WeakMap<Book[], Book[]>();
+/** The books on this PC, once per library list (Local made a new copy of the whole list on every visit). */
+export function localBooks(all: Book[]): Book[] {
+  let b = LOCAL.get(all);
+  if (!b) {
+    b = all.filter((x) => x.source === "local");
+    LOCAL.set(all, b);
+  }
+  return b;
+}
+
 export function search(books: Book[], q: string): Book[] {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   return books

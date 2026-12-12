@@ -129,6 +129,21 @@ fn has_table(conn: &Connection, name: &str) -> bool {
         .is_some()
 }
 
+/// Off the dashboard (Local's band and Home alike): set aside and not opened since, or given up on (Abandoned,
+/// Won't read) here or on Grimmory.
+pub fn aside_ids(conn: &Connection) -> rusqlite::Result<Vec<i64>> {
+    conn.prepare(
+        "SELECT a.book_id FROM set_aside a JOIN books b ON b.id = a.book_id WHERE b.opened_at IS NULL OR a.at >= b.opened_at
+         UNION
+         SELECT b.id FROM books b WHERE COALESCE(b.read_status, '') IN ('ABANDONED', 'WONT_READ')
+            OR (b.grimmory_id IS NOT NULL AND EXISTS
+                (SELECT 1 FROM gbooks g WHERE g.id = b.grimmory_id AND g.read_status IN ('ABANDONED', 'WONT_READ')))
+         ORDER BY 1",
+    )?
+    .query_map([], |r| r.get(0))?
+    .collect()
+}
+
 pub fn dashboard(conn: &Connection) -> rusqlite::Result<Dashboard> {
     // with one paired device (the usual case) this is its name; with several, the one heard from last
     let device: Option<String> = if has_table(conn, "peer_devices") {
@@ -142,7 +157,7 @@ pub fn dashboard(conn: &Connection) -> rusqlite::Result<Dashboard> {
         "SELECT b.id, b.fraction, COALESCE(p.seconds, 0), COALESCE(p.moved, 0), {}
          FROM books b LEFT JOIN book_pace p ON p.book_id = b.id
          WHERE COALESCE(b.missing, 0) = 0 AND b.fraction > 0.004 AND b.fraction < 0.995",
-        if peer_cols { "b.peer_synced_at IS NOT NULL AND b.place_at = b.peer_synced_at" } else { "0" }
+        if peer_cols { "COALESCE(b.peer_synced_at IS NOT NULL AND b.place_at = b.peer_synced_at, 0)" } else { "0" }
     );
     let mut st = conn.prepare(&sql)?;
     let rows: Vec<(i64, f64, i64, f64, bool)> = st
@@ -166,18 +181,7 @@ pub fn dashboard(conn: &Connection) -> rusqlite::Result<Dashboard> {
             from_device: if from_peer { device.clone() } else { None },
         });
     }
-    // off the dashboard: set aside and not opened since, or given up on (Abandoned, Won't read) here or on Grimmory
-    let aside = conn
-        .prepare(
-            "SELECT a.book_id FROM set_aside a JOIN books b ON b.id = a.book_id WHERE b.opened_at IS NULL OR a.at >= b.opened_at
-             UNION
-             SELECT b.id FROM books b WHERE COALESCE(b.read_status, '') IN ('ABANDONED', 'WONT_READ')
-                OR (b.grimmory_id IS NOT NULL AND EXISTS
-                    (SELECT 1 FROM gbooks g WHERE g.id = b.grimmory_id AND g.read_status IN ('ABANDONED', 'WONT_READ')))
-             ORDER BY 1",
-        )?
-        .query_map([], |r| r.get(0))?
-        .collect::<Result<_, _>>()?;
+    let aside = aside_ids(conn)?;
     let finished = conn
         .prepare("SELECT id, COALESCE(finished_at, 0) FROM books WHERE COALESCE(missing, 0) = 0 AND (finished_at IS NOT NULL OR fraction >= 0.995)")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?

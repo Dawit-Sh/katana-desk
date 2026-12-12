@@ -32,10 +32,25 @@ type PeerStatus = {
   lastSync: PeerSyncEnded | null;
 };
 
+/** Katana Desk with its window closed: in the tray, and started with Windows. */
+type Background = { tray: boolean; autostart: boolean };
+
 export function WifiSync() {
   const [st, setSt] = useState<PeerStatus | null>(null);
+  const [bg, setBg] = useState<Background | null>(null);
+  const [bgError, setBgError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
-  const refresh = () => invoke<PeerStatus>("peer_status").then(setSt).catch(() => {});
+  const refresh = () => {
+    invoke<PeerStatus>("peer_status").then(setSt).catch(() => {});
+    invoke<Background>("app_background").then(setBg).catch(() => {});
+  };
+  const setBackground = (cmd: string, on: boolean) =>
+    invoke<Background>(cmd, { on })
+      .then((b) => {
+        setBg(b);
+        setBgError(null);
+      })
+      .catch((e) => setBgError(String(e)));
   useEffect(() => {
     refresh();
     const un = listen("peer-changed", () => refresh());
@@ -72,9 +87,55 @@ export function WifiSync() {
             aria-checked={st.enabled}
             aria-label="Sync with Katana on this Wi-Fi"
             className={`sw ${st.enabled ? "on" : ""}`}
-            onClick={async () => setSt(await invoke<PeerStatus>("peer_set_enabled", { on: !st.enabled }))}
+            onClick={async () => {
+              setSt(await invoke<PeerStatus>("peer_set_enabled", { on: !st.enabled }));
+              invoke<Background>("app_background").then(setBg).catch(() => {});
+            }}
           />
         </div>
+        {bg && (
+          <>
+            <div className="srow">
+              <i className="ms" style={{ color: "var(--k-var)" }}>{bg.tray ? "keep" : "close"}</i>
+              <div className="tx">
+                <b>Keep running in the tray</b>
+                <small style={{ whiteSpace: "normal" }}>
+                  {bg.tray
+                    ? "On: closing this window leaves Katana Desk in the tray (by the clock), so your phone can still open your books. Quit it from the tray icon."
+                    : "Off: closing this window quits Katana Desk, and your phone can't reach your books until you open it again."}
+                </small>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={bg.tray}
+                aria-label="Keep running in the tray"
+                className={`sw ${bg.tray ? "on" : ""}`}
+                onClick={() => setBackground("app_set_tray", !bg.tray)}
+              />
+            </div>
+            <div className="srow">
+              <i className="ms" style={{ color: "var(--k-var)" }}>power_settings_new</i>
+              <div className="tx">
+                <b>Start with Windows</b>
+                <small style={{ whiteSpace: "normal" }}>
+                  {bgError ??
+                    (bg.autostart
+                      ? "On: Katana Desk starts in the tray when you sign in to Windows, with no window, so your books are always reachable."
+                      : "Off: Katana Desk runs only once you open it.")}
+                </small>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={bg.autostart}
+                aria-label="Start with Windows"
+                className={`sw ${bg.autostart ? "on" : ""}`}
+                onClick={() => setBackground("app_set_autostart", !bg.autostart)}
+              />
+            </div>
+          </>
+        )}
         {st.running && code && (
           <div className="pairbox" aria-live="polite">
             <span>Type this code in Katana: Settings › Sources › Katana Desk.</span>

@@ -7,17 +7,22 @@ mod db;
 mod dict;
 mod grimmory;
 mod highlights;
+mod home;
 mod journal;
+mod kinds;
 mod library;
 mod lists;
 mod marks;
 mod meta;
+mod notes;
 mod pages;
 mod peer;
 mod reads;
 mod resumable;
 mod search;
 mod share;
+mod tray;
+mod unreadable;
 mod wordgraph;
 mod words;
 
@@ -52,6 +57,12 @@ fn get_library(lib: State<Library>) -> Res<LibraryView> {
         books: db::books(&conn).map_err(err)?,
         scan: lib.state.lock().unwrap().clone(),
     })
+}
+
+/// Why a book's file can't be read, in words he can act on (None = the file is there and opens).
+#[tauri::command]
+fn why_unreadable(path: String) -> Option<String> {
+    unreadable::why_unreadable(&path)
 }
 
 #[tauri::command]
@@ -105,6 +116,10 @@ fn save_progress(
         let conn = lib.db.0.lock().unwrap();
         let moved = db::save_progress(&conn, id, &location, fraction, chapter.as_deref(), href.as_deref(), turned.unwrap_or(true))
             .map_err(err)?;
+        // where the book stands at the end of today, for Home (never in the way of the place itself)
+        if let Err(e) = home::note_book_day(&conn, id, fraction, db::now()) {
+            eprintln!("katana: book {id}'s day wasn't kept for Home: {e}");
+        }
         let linked = db::book(&conn, id).map_err(err)?.and_then(|b| b.grimmory_id).is_some();
         (moved, linked)
     };
@@ -133,8 +148,26 @@ fn add_reading(lib: State<Library>, seconds: i64, book_id: Option<i64>, pages: O
     if let Some(b) = book_id {
         // the pace Local's dashboard tells the time left by
         dashboard::add_pace(&conn, b, seconds).map_err(err)?;
+        // this PC's sittings, for Home (never in the way of the reading time itself)
+        if let Err(e) = home::add_sitting(&conn, b, seconds, db::now()) {
+            eprintln!("katana: a sitting in book {b} wasn't kept for Home: {e}");
+        }
     }
     Ok(())
+}
+
+/// Home, the start page: reading time (this PC's and paired devices'), sittings, the books being read,
+/// the library's make-up. Made off the main thread; the same answer a paired phone gets from
+/// `/katana-sync/v1/dashboard`.
+#[tauri::command]
+async fn home_dashboard(app: AppHandle) -> Res<home::Home> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let lib = app.state::<Library>();
+        let conn = lib.db.0.lock().unwrap();
+        home::home_dashboard(&conn, db::now()).map_err(err)
+    })
+    .await
+    .map_err(err)?
 }
 
 /// What Local's reading dashboard needs beyond the library: last marks, time left, places from a paired
@@ -308,6 +341,8 @@ fn add_highlight(
     color: String,
     style: String,
     note: Option<String>,
+    kind: Option<String>,
+    tags: Option<notes::TagsIn>,
 ) -> Res<highlights::Highlight> {
     let h = {
         let conn = lib.db.0.lock().unwrap();
@@ -321,6 +356,8 @@ fn add_highlight(
             color: &color,
             style: &style,
             note: note.as_deref(),
+            kind: kind.as_deref(),
+            tags: tags.as_ref(),
         };
         highlights::add(&conn, &n).map_err(err)?
     };
@@ -605,15 +642,202 @@ fn journal_stats(lib: State<Library>, period: String) -> Res<journal::Journal> {
     journal::stats(&conn, chrono::Local::now().date_naive(), &period).map_err(err)
 }
 
-/// Writes the year's Journal as Markdown to `path`.
+/// The Journal's export. `kind` "md": the days as Markdown (his notes and words, no passages); "csv": every
+/// sitting; none: the year's Journal as Markdown (as before). The days are `day` (one, "YYYY-MM-DD") or the last
+/// `days` (28). Written to `path`, or where he picks in a save dialog when there's none. Answers where it was
+/// written (None: he closed the dialog).
 #[tauri::command]
-fn journal_export(lib: State<Library>, path: String) -> Res<()> {
-    let md = {
-        let conn = lib.db.0.lock().unwrap();
-        let j = journal::stats(&conn, chrono::Local::now().date_naive(), "year").map_err(err)?;
-        journal::markdown(&j, &chrono::Local::now().format("%-d %B %Y").to_string())
+async fn journal_export(app: AppHandle, kind: Option<String>, path: Option<String>, days: Option<i64>, day: Option<String>) -> Res<Option<String>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let lib = app.state::<Library>();
+        let today = chrono::Local::now().date_naive();
+        let stamp = today.format("%Y-%m-%d").to_string();
+        let long = chrono::Local::now().format("%-d %B %Y").to_string();
+        let (name, body) = {
+            let conn = lib.db.0.lock().unwrap();
+            match kind.as_deref() {
+                Some(k @ ("md" | "csv")) => {
+                    let (end, n) = match day.as_deref().and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()) {
+                        Some(d) => (d.min(today), 1),
+                        None => (today, days.unwrap_or(28)),
+                    };
+                    let list = journal::days(&conn, end, n, db::now()).map_err(err)?;
+                    let tag = if n == 1 { end.format("%Y-%m-%d").to_string() } else { stamp.clone() };
+                    if k == "md" {
+                        (format!("Katana journal {tag}.md"), journal::days_markdown(&list, &notes::kinds(&conn), &long))
+                    } else {
+                        (format!("Katana sittings {tag}.csv"), journal::sittings_csv(&conn, &list).map_err(err)?)
+                    }
+                }
+                _ => {
+                    let j = journal::stats(&conn, today, "year").map_err(err)?;
+                    (format!("Katana journal {}.md", today.format("%Y")), journal::markdown(&j, &long))
+                }
+            }
+        };
+        write_export(&app, path, &name, &body)
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Writes an export to `path`, or to where he picks in a save dialog (None when he closes it).
+fn write_export(app: &AppHandle, path: Option<String>, name: &str, body: &str) -> Res<Option<String>> {
+    use tauri_plugin_dialog::DialogExt;
+    let target = match path.filter(|p| !p.trim().is_empty()) {
+        Some(p) => PathBuf::from(p),
+        None => {
+            let ext = name.rsplit('.').next().unwrap_or("md").to_string();
+            let label = if ext == "csv" { "CSV" } else { "Markdown" };
+            let picked = app.dialog().file().set_file_name(name).add_filter(label, &[ext.as_str()]).blocking_save_file();
+            match picked.and_then(|p| p.into_path().ok()) {
+                Some(p) => p,
+                None => return Ok(None),
+            }
+        }
     };
-    std::fs::write(&path, md).map_err(|e| format!("The file couldn't be written: {e}"))
+    std::fs::write(&target, body).map_err(|e| format!("The file couldn't be written: {e}"))?;
+    Ok(Some(target.to_string_lossy().to_string()))
+}
+
+// ---------- Notes and the Journal's days (round 3) ----------
+
+#[tauri::command]
+fn notes_list(lib: State<Library>, book_id: Option<i64>, kind: Option<String>, tag: Option<String>, q: Option<String>) -> Res<Vec<notes::Note>> {
+    let conn = lib.db.0.lock().unwrap();
+    notes::list(&conn, &notes::Filter { book_id, kind, tag, q }).map_err(err)
+}
+
+#[tauri::command]
+fn notes_books(lib: State<Library>) -> Res<Vec<notes::NotesBook>> {
+    let conn = lib.db.0.lock().unwrap();
+    notes::books(&conn).map_err(err)
+}
+
+#[tauri::command]
+fn notes_kinds(lib: State<Library>) -> Vec<notes::Kind> {
+    notes::kinds(&lib.db.0.lock().unwrap())
+}
+
+/// Saves his kinds: renamed, recoloured, added (no id needed), removed (their cards become Highlights).
+#[tauri::command]
+fn notes_kinds_set(app: AppHandle, lib: State<Library>, kinds: Vec<notes::KindIn>) -> Res<Vec<notes::Kind>> {
+    let saved = notes::set_kinds(&lib.db.0.lock().unwrap(), &kinds)?;
+    peer::changed(&app);
+    let _ = tauri::Emitter::emit(&app, "notes-changed", ());
+    Ok(saved)
+}
+
+#[tauri::command]
+fn note_update(
+    app: AppHandle,
+    lib: State<Library>,
+    id: i64,
+    kind: Option<String>,
+    tags: Option<notes::TagsIn>,
+    note: Option<String>,
+) -> Res<Option<notes::Note>> {
+    let n = notes::update(&lib.db.0.lock().unwrap(), id, kind.as_deref(), tags.as_ref(), note.as_deref())?;
+    if let Some(n) = &n {
+        grimmory::marks_sync::schedule(&app, n.book_id);
+        peer::changed(&app);
+    }
+    Ok(n)
+}
+
+/// A note with no passage, from the reader: his words at a place in the book.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn note_add(
+    app: AppHandle,
+    lib: State<Library>,
+    book_id: i64,
+    note: String,
+    kind: Option<String>,
+    tags: Option<notes::TagsIn>,
+    cfi: Option<String>,
+    fraction: Option<f64>,
+    chapter: Option<String>,
+    page: Option<String>,
+) -> Res<notes::Note> {
+    let n = notes::add(&lib.db.0.lock().unwrap(), &notes::NewNote { book_id, note, kind, tags, cfi, fraction, chapter, page, uuid: None })?;
+    peer::changed(&app);
+    Ok(n)
+}
+
+/// Today's Review: up to `n` (3) cards a day.
+#[tauri::command]
+fn review_queue(lib: State<Library>, n: Option<i64>) -> Res<Vec<notes::Note>> {
+    let conn = lib.db.0.lock().unwrap();
+    notes::review_queue(&conn, n.unwrap_or(3), db::now(), &today()).map_err(err)
+}
+
+/// Keep (back in a month) or Let it go (out of Review).
+#[tauri::command]
+fn review_mark(app: AppHandle, lib: State<Library>, id: i64, keep: bool) -> Res<Option<notes::Note>> {
+    let n = notes::review_mark(&lib.db.0.lock().unwrap(), id, keep, db::now(), &today()).map_err(err)?;
+    peer::changed(&app);
+    Ok(n)
+}
+
+/// Cards as Markdown or CSV: `scope` "book" (with `bookId`), "kind" (with `kind`) or "all". Written to `path`, or
+/// where he picks in a save dialog. Answers where (None: he closed the dialog).
+#[tauri::command]
+async fn notes_export(
+    app: AppHandle,
+    scope: String,
+    format: String,
+    book_id: Option<i64>,
+    kind: Option<String>,
+    path: Option<String>,
+) -> Res<Option<String>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (name, body) = {
+            let lib = app.state::<Library>();
+            let conn = lib.db.0.lock().unwrap();
+            notes::export(
+                &conn,
+                &scope,
+                &format,
+                book_id,
+                kind.as_deref(),
+                &chrono::Local::now().format("%Y-%m-%d").to_string(),
+                &chrono::Local::now().format("%-d %B %Y").to_string(),
+            )?
+        };
+        write_export(&app, path, &name, &body)
+    })
+    .await
+    .map_err(err)?
+}
+
+/// A card's passage in its paragraph, read from the book (off the window's thread, without the database held).
+#[tauri::command]
+async fn peek(app: AppHandle, id: i64) -> Res<Option<notes::Peek>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let ask = {
+            let lib = app.state::<Library>();
+            let conn = lib.db.0.lock().unwrap();
+            notes::peek_ask(&conn, id).map_err(err)?
+        };
+        Ok(ask.map(|a| notes::peek(&a)))
+    })
+    .await
+    .map_err(err)?
+}
+
+/// The Journal's days: the last `days` (28), oldest first.
+#[tauri::command]
+fn journal(lib: State<Library>, days: Option<i64>) -> Res<Vec<journal::Day>> {
+    let conn = lib.db.0.lock().unwrap();
+    journal::days(&conn, chrono::Local::now().date_naive(), days.unwrap_or(28), db::now()).map_err(err)
+}
+
+/// The Journal's Books table for a period: week, month, year or all.
+#[tauri::command]
+fn journal_books(lib: State<Library>, period: Option<String>) -> Res<Vec<journal::BookRow>> {
+    let conn = lib.db.0.lock().unwrap();
+    journal::book_rows(&conn, chrono::Local::now().date_naive(), period.as_deref().unwrap_or("month")).map_err(err)
 }
 
 #[tauri::command]
@@ -725,7 +949,17 @@ fn export_all_marks(lib: State<Library>, dir: String) -> Res<usize> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    // a second start (the desktop shortcut while it sits in the tray) opens this one's window instead;
+    // test runs with their own library (KATANA_DATA_DIR) run beside his real one
+    if std::env::var("KATANA_DATA_DIR").is_err() {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| tray::show_main(app)));
+    }
+    builder
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec![tray::HIDDEN_ARG]),
+        ))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_decorum::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -764,35 +998,24 @@ pub fn run() {
             }
             library::rehash_once(handle.clone());
             library::scan_in_background(handle.clone(), None);
+            // books already here when kinds came in are sorted once, in the background
+            kinds::fill_in_background(handle.clone());
             grimmory::start(&handle);
             app.manage(peer::Peer::default());
             peer::start_if_on(&handle);
             dict::start(&handle);
 
-            if let Some(win) = app.get_webview_window("main") {
-                // KATANA_QUIET=1: for test runs, the window opens off-screen, out of the taskbar and never takes focus
-                if std::env::var("KATANA_QUIET").is_ok() {
-                    let _ = win.set_position(tauri::PhysicalPosition::new(-4000, -4000));
-                    let _ = win.set_skip_taskbar(true);
-                    let _ = win.set_focusable(false);
-                }
-                // Mica behind the title bar and the sidebar (Windows 11), unless switched off in Settings
-                let glass_on = db::get_setting(&db.0.lock().unwrap(), "app.glass").ok().flatten().as_deref() != Some("0");
-                if glass_on && glass(&win, true) {
-                    MICA.store(true, Ordering::Relaxed);
-                }
-                // The page shows the window once it has drawn (no white flash). If it never says so, show it anyway.
-                let w = win.clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_secs(4));
-                    if !w.is_visible().unwrap_or(true) {
-                        let _ = w.show();
-                    }
-                });
+            tray::start(&handle)?;
+            // started with Windows: the tray only, the window is made when he opens it
+            if !tray::started_hidden() {
+                open_main(&handle)?;
             }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            tray::app_background,
+            tray::app_set_tray,
+            tray::app_set_autostart,
             peer::peer_status,
             peer::peer_set_enabled,
             peer::peer_pair_open,
@@ -801,12 +1024,14 @@ pub fn run() {
             install_kind,
             get_library,
             get_book,
+            why_unreadable,
             add_paths,
             remove_folder,
             scan_now,
             save_progress,
             mark_opened,
             add_reading,
+            home_dashboard,
             local_dashboard,
             book_set_aside,
             reading_days,
@@ -894,6 +1119,18 @@ pub fn run() {
             pages::pdf_covers_todo,
             journal_stats,
             journal_export,
+            notes_list,
+            notes_books,
+            notes_kinds,
+            notes_kinds_set,
+            note_update,
+            note_add,
+            review_queue,
+            review_mark,
+            notes_export,
+            peek,
+            journal,
+            journal_books,
             search_everything,
             open_book_window,
             set_glass,
@@ -923,8 +1160,50 @@ pub fn run() {
             lists::list_add,
             lists::list_remove
         ])
-        .run(context())
-        .expect("error while running Katana Desk");
+        .build(context())
+        .expect("error while running Katana Desk")
+        .run(|app, event| {
+            // the last window closed: stay in the tray when he keeps it running there (Quit in the tray ends it)
+            if let tauri::RunEvent::ExitRequested { code: None, api, .. } = event {
+                if tray::keeps_running(app) {
+                    api.prevent_exit();
+                }
+            }
+        });
+}
+
+/// The main window (tauri.conf.json's "main", made here rather than at start so a start with Windows can skip it,
+/// and again from the tray after it was closed).
+pub(crate) fn open_main(app: &AppHandle) -> tauri::Result<()> {
+    let conf = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "main")
+        .cloned()
+        .ok_or_else(|| tauri::Error::WindowNotFound)?;
+    let win = tauri::WebviewWindowBuilder::from_config(app, &conf)?.build()?;
+    // KATANA_QUIET=1: for test runs, the window opens off-screen, out of the taskbar and never takes focus
+    if std::env::var("KATANA_QUIET").is_ok() {
+        let _ = win.set_position(tauri::PhysicalPosition::new(-4000, -4000));
+        let _ = win.set_skip_taskbar(true);
+        let _ = win.set_focusable(false);
+    }
+    // Mica behind the title bar and the sidebar (Windows 11), unless switched off in Settings
+    let glass_on = db::get_setting(&grimmory::conn_of(app), "app.glass").ok().flatten().as_deref() != Some("0");
+    if glass_on && glass(&win, true) {
+        MICA.store(true, Ordering::Relaxed);
+    }
+    // The page shows the window once it has drawn (no white flash). If it never says so, show it anyway.
+    let w = win.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        if !w.is_visible().unwrap_or(true) {
+            let _ = w.show();
+        }
+    });
+    Ok(())
 }
 
 /// The app's context. For update tests, KATANA_UPDATE_URL points the updater at another latest.json

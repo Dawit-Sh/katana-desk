@@ -5,7 +5,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api, BOOK_EXTENSIONS, m7, READABLE, type Book } from "../lib/api";
 import { fmtTime, plural, progressLabel } from "../lib/format";
 import { useStore } from "../lib/store";
-import { listing, search } from "../lib/tree";
+import { listingOf, localBooks, search } from "../lib/tree";
 import { inPlace, isScoped, reading, tileReading } from "../lib/dashboard";
 import { Cover, Peek } from "../components/Cover";
 import { BookSheet } from "../components/BookSheet";
@@ -133,9 +133,9 @@ function useGridKeys(gridRef: React.RefObject<HTMLDivElement | null>, books: Boo
 export function LocalPage() {
   const { folders, books: all, place, goPlace, selectedId, sheetOpen, query, loaded } = useStore();
   // books downloaded from Grimmory show on the Grimmory page
-  const books = useMemo(() => all.filter((b) => b.source === "local"), [all]);
+  const books = localBooks(all);
   const gridRef = useRef<HTMLDivElement>(null);
-  const l = useMemo(() => listing(folders, books, place), [folders, books, place]);
+  const l = useMemo(() => listingOf(folders, books, place), [folders, books, place]);
   const found = useMemo(() => (query.trim() ? search(books, query) : null), [books, query]);
   const shown = found ?? l.books;
   useGridKeys(gridRef, shown);

@@ -157,6 +157,8 @@ pub fn content_type(format: &str) -> &'static str {
         "pdf" => "application/pdf",
         "cbz" => "application/vnd.comicbook+zip",
         "cbr" => "application/vnd.comicbook-rar",
+        "cbt" => "application/x-cbt",
+        "cb7" => "application/x-cb7",
         "djvu" => "image/vnd.djvu",
         "fb2" => "application/x-fictionbook+xml",
         "mobi" | "azw3" | "azw" => "application/x-mobipocket-ebook",
