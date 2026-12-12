@@ -140,8 +140,8 @@ mod tests {
         assert!(m.starts_with("gone.epub isn't in ") && m.contains("Shelf any more"), "{m}");
         let m = why_unreadable(base.join("Old shelf").join("Inner").join("x.epub").to_str().unwrap()).unwrap();
         assert!(m.starts_with("The folder \"Old shelf\" isn't in "), "{m}");
-        // a drive letter that isn't there (the test looks for a free one)
-        if let Some(l) = ('G'..='Z').rev().find(|l| !std::path::Path::new(&format!("{l}:\\")).exists()) {
+        // a drive letter that isn't there (the test looks for a free one); drive letters are Windows' only
+        if let Some(l) = ('G'..='Z').rev().find(|l| cfg!(windows) && !std::path::Path::new(&format!("{l}:\\")).exists()) {
             let m = why_unreadable(&format!("{l}:\\Books\\x.epub")).unwrap();
             assert!(m.starts_with(&format!("Drive {l}: isn't connected")), "{m}");
         }
