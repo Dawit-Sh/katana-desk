@@ -115,6 +115,10 @@ impl Db {
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         let version: i32 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        // Every step below goes in one transaction with the new user_version: a first start after an update that is
+        // stopped half way (the app closed, the PC turned off) leaves the library as it was, and the next start
+        // does them all again, instead of finding half the new columns there and failing on the rest.
+        conn.execute_batch("BEGIN IMMEDIATE")?;
         if version < 1 {
             conn.execute_batch(
                 "
@@ -297,6 +301,7 @@ impl Db {
         // Local's reading dashboard: made on every start, so it needs no schema version
         conn.execute_batch(crate::dashboard::SCHEMA)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        conn.execute_batch("COMMIT")?;
         Ok(Db(Mutex::new(conn)))
     }
 }
@@ -570,3 +575,26 @@ pub fn upsert_download(
 }
 
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A first start after an update that fails half way through the steps leaves the library as it was.
+    #[test]
+    fn an_upgrade_stopped_half_way_leaves_the_library_as_it_was() {
+        let dir = std::env::temp_dir().join(format!("katana-db-test-{}-{}", std::process::id(), now()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("katana.db");
+        drop(Db::open(&p).unwrap());
+        // back to 13 without step 14's table: step 14 makes it again, then step 15 fails (its columns are there)
+        Connection::open(&p).unwrap().execute_batch("DROP TABLE pc_sessions; PRAGMA user_version = 13;").unwrap();
+        assert!(Db::open(&p).is_err());
+        let c = Connection::open(&p).unwrap();
+        let v: i32 = c.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+        assert_eq!(v, 13);
+        let made: i64 = c.query_row("SELECT count(*) FROM sqlite_master WHERE name = 'pc_sessions'", [], |r| r.get(0)).unwrap();
+        assert_eq!(made, 0, "step 14's table was rolled back with the rest");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
