@@ -117,7 +117,9 @@ async function pdfText(page: PDFPageProxy, Util: typeof import("pdfjs-dist").Uti
 
 export async function openPdf(path: string): Promise<PageSource> {
   const lib = await pdfjs();
-  const doc = await lib.getDocument(pdfOpts(fileUrl(path))).promise;
+  // the loading task is what closes the file (PDF.js 6 took destroy() off the document)
+  const task = lib.getDocument(pdfOpts(fileUrl(path)));
+  const doc = await task.promise;
   const first = await doc.getPage(1);
   const v1 = first.getViewport({ scale: 1 });
   const count = doc.numPages;
@@ -203,7 +205,7 @@ export async function openPdf(path: string): Promise<PageSource> {
     },
     close() {
       closed = true;
-      doc.destroy().catch(() => {});
+      task.destroy().catch(() => {});
     },
   };
 }

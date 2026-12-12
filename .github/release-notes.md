@@ -1,6 +1,10 @@
-Books, My words and reading time sync both ways with Katana, and share cards get effects.
+PDFs now open with PDF.js 6.5, which fixes a security problem in PDF.js. Your PDF highlights stay where they were.
 
 ## New in __VERSION__
+
+- **PDF.js 6.5 draws your PDFs.** It fixes a problem in PDF.js where a harmful PDF could run its own scripts ([GHSA-hq66-cqwq-w95j](https://github.com/advisories/GHSA-hq66-cqwq-w95j)). Katana Desk never let a PDF run scripts, and now PDF.js itself is fixed too. PDF highlights and bookmarks stay on the same words and pages.
+
+## New in 0.4.1
 
 - **Ctrl Z right after you make something takes it off.** A highlight, a bookmark or a word you just saved comes off with Ctrl Z, and Ctrl Y puts it back.
 - **Share card effects.** With the book's cover or your own picture behind a quote, pick an effect: None, Blur, Dither, Halftone, Grain, Mono, Duotone or Pixel.
