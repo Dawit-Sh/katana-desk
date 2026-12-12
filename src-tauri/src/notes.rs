@@ -154,6 +154,18 @@ fn kind_known(conn: &Connection, id: &str) -> bool {
     kinds(conn).iter().any(|k| k.id == id)
 }
 
+/// The kind a phone means: one of this PC's kinds by its id, else by its name in any case ("question" is "q"),
+/// else none. A phone's card is never refused for its kind (kinds can be renamed or removed here): with none, a new
+/// card gets the default kind and a changed one keeps its own.
+pub fn kind_from_peer(conn: &Connection, k: &str) -> Option<String> {
+    let k = k.trim();
+    let all = kinds(conn);
+    all.iter()
+        .find(|x| x.id == k)
+        .or_else(|| all.iter().find(|x| x.name.to_lowercase() == k.to_lowercase()))
+        .map(|x| x.id.clone())
+}
+
 // ---------- tags ----------
 
 /// Tags as they come (a list, or words in one string): `#Grief, memory` and `["grief", "#Memory"]` both
@@ -1445,6 +1457,21 @@ mod tests {
                 ("c".into(), "hl".into(), "".into(), None, 0)
             ]
         );
+    }
+
+    /// A phone may send a kind by its id or its name; one this PC doesn't have (any more) is none, never an error.
+    #[test]
+    fn a_phones_kind_is_found_by_id_or_name() {
+        let c = db();
+        assert_eq!(kind_from_peer(&c, "q").as_deref(), Some("q"));
+        assert_eq!(kind_from_peer(&c, "question").as_deref(), Some("q"));
+        assert_eq!(kind_from_peer(&c, " Inspiration ").as_deref(), Some("insp"));
+        assert_eq!(kind_from_peer(&c, "zzz"), None);
+        // removed here: none
+        let list: Vec<KindIn> =
+            default_kinds().into_iter().filter(|k| k.id != "q").map(|k| KindIn { id: Some(k.id), name: k.name, color: k.color }).collect();
+        set_kinds(&c, &list).unwrap();
+        assert_eq!(kind_from_peer(&c, "question"), None);
     }
 
     #[test]

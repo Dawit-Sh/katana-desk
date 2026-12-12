@@ -997,7 +997,8 @@ pub fn change_note_in(conn: &rusqlite::Connection, uuid: &str, v: &Value) -> Res
         Some(Value::Null) => Some(String::new()),
         _ => None,
     };
-    notes::update(conn, n.id, v.get("kind").and_then(|x| x.as_str()), tags_in(v).as_ref(), note.as_deref()).map_err(|e| fail(400, &e))?;
+    let kind = v.get("kind").and_then(|x| x.as_str()).and_then(|k| notes::kind_from_peer(conn, k));
+    notes::update(conn, n.id, kind.as_deref(), tags_in(v).as_ref(), note.as_deref()).map_err(|e| fail(400, &e))?;
     let (at, out) = review_in(v);
     notes::set_review(conn, n.id, at, out).map_err(|e| fail(500, &e.to_string()))?;
     notes::get(conn, n.id).ok().flatten().ok_or_else(|| fail(404, "No such note"))
@@ -1065,12 +1066,7 @@ fn add_highlight(app: &AppHandle, v: &Value) -> Reply {
     if !book_exists(app, book_id) {
         return fail(404, "No such book");
     }
-    let kind = text(v, "kind");
-    if let Some(k) = kind.as_deref() {
-        if !notes::kinds(&conn_of(app)).iter().any(|x| x.id == k) {
-            return fail(400, &format!("There's no kind \"{k}\"."));
-        }
-    }
+    let kind = text(v, "kind").and_then(|k| notes::kind_from_peer(&conn_of(app), &k));
     let tags = tags_in(v);
     let uuid = text(v, "uuid");
     // no words from the book: a note with no passage, at a place (stays off Grimmory)
@@ -1168,7 +1164,8 @@ fn change_highlight(app: &AppHandle, id: i64, v: &Value) -> Reply {
             Some(Value::String(s)) => Some(s.clone()),
             _ => old.as_ref().and_then(|h| h.note.clone()),
         };
-        if let Err(e) = notes::set_kind_tags(&conn, id, v.get("kind").and_then(|x| x.as_str()), tags_in(v).as_ref()) {
+        let kind = v.get("kind").and_then(|x| x.as_str()).and_then(|k| notes::kind_from_peer(&conn, k));
+        if let Err(e) = notes::set_kind_tags(&conn, id, kind.as_deref(), tags_in(v).as_ref()) {
             return fail(400, &e);
         }
         let (at, out) = review_in(v);
@@ -1557,8 +1554,12 @@ mod tests {
         // his note, then Let it go
         let n2 = change_note_in(&conn, &own.uuid, &json!({ "note": "Changed my mind", "reviewOut": true })).ok().unwrap();
         assert_eq!((n2.note.as_deref(), n2.review_out), (Some("Changed my mind"), true));
-        // a kind he doesn't have, a card that isn't there
-        assert_eq!(change_note_in(&conn, &a.uuid, &json!({ "kind": "zzz" })).err().map(|r| r.status), Some(400));
+        // a kind by its name is that kind; a kind he doesn't have is left out (the card keeps its own, the rest lands)
+        let by_name = change_note_in(&conn, &a.uuid, &json!({ "kind": "Interpretation" })).ok().unwrap();
+        assert_eq!(by_name.kind.as_str(), "interp");
+        let unknown = change_note_in(&conn, &a.uuid, &json!({ "kind": "zzz", "tags": "#kept" })).ok().unwrap();
+        assert_eq!((unknown.kind.as_str(), unknown.tags.clone()), ("interp", vec!["kept".to_string()]));
+        // a card that isn't there
         assert_eq!(change_note_in(&conn, "nope", &json!({})).err().map(|r| r.status), Some(404));
         // the peek of a card whose book file isn't there: the passage alone; an unknown card: 404
         let p = body(peek_reply(peek_ask_of(&conn, &a.uuid)));
