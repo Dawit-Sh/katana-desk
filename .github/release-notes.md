@@ -1,6 +1,22 @@
-PDFs now open with PDF.js 6.5, which fixes a security problem in PDF.js. Your PDF highlights stay where they were.
+Your whole library on your phone: with Katana 1.4.0, your phone browses every book on this PC and reads it straight from here, at home or away. Also new: Home, Notes with Review, and a rebuilt Journal.
 
 ## New in __VERSION__
+
+- **Your whole library on your phone.** Katana Desk now serves every book on this PC to a linked phone running Katana 1.4.0. The phone shows them all with their covers and reads EPUB, PDF and comics streamed from here, with nothing to copy first. Download for offline keeps a book on the phone. Your reading place moves across as you turn pages, and notes, My words and reading time sync both ways.
+- **At home and away.** At home the phone reaches this PC over your Wi-Fi. Away from home it reaches it through [Tailscale](https://tailscale.com) (free for personal use), and it switches between the two by itself.
+- **Setting it up:** press **Link a device** in the sidebar, then on the phone open Settings › Sources › Katana Desk: it finds this PC, and you type the code. For reading away from home, install Tailscale on this PC and on the phone and sign in with the same account. A phone you already linked stays linked.
+- **Keeps running in the tray.** Close the window and Katana Desk stays by the clock, so your phone can still open your books. It can start with Windows too (Settings › Sync on this Wi-Fi).
+- **Home**, a new start page in three layouts (Overview, Shelf and Stats) and six colours: today's goal, the week's figures, your library as a pie, how much you read here and on your phone, and the book to carry on with.
+- **Notes and Review.** Give a note a kind (Idea, Inspiration, Interpretation, Question, Fact or Highlight) and #tags, see them by book, as cards or by kind, search them, Peek at a passage in its place in the book (never past where you are), export them as Markdown or CSV, and get three a day to look at again.
+- **The Journal, rebuilt:** Days (a calendar with a page for each day), Stats and Books, with Export on every tab.
+- **A short setup** the first time you open it, with a How? guide for each step, and a sun / moon button in the title bar for light or dark.
+- **More files:** `.prc` books, `.cbt` and `.cb7` comics, and a plain `.zip` that holds one book.
+- **A book that won't open says why:** drive not connected, folder or file gone, download never finished, locked or empty.
+- Your library, reading places, highlights, bookmarks, My words and reading time come across to this version as they are. A phone on Katana 1.3 keeps syncing with it as before, and Katana 1.4.0 still syncs with an older Katana Desk.
+
+All of this is the work of [lykaiosx](https://github.com/lykaiosx). Thank you!
+
+## New in 0.4.2
 
 - **PDF.js 6.5 draws your PDFs.** It fixes a problem in PDF.js where a harmful PDF could run its own scripts ([GHSA-hq66-cqwq-w95j](https://github.com/advisories/GHSA-hq66-cqwq-w95j)). Katana Desk never let a PDF run scripts, and now PDF.js itself is fixed too. PDF highlights and bookmarks stay on the same words and pages.
 

@@ -210,6 +210,24 @@ its `synonyms` step makes the graph's index from Katana's English pack.
 
 ## Sync with the phone
 
+- **The library for a phone** (0.5.0, `hello`'s `features` adds `library`, `covers`, `pages`, `changes` and `stream`):
+  `GET /katana-sync/v1/library?since=&after=&limit=` pages through every Local book, 2000 at most a page (`since` gives
+  only the books changed since then, and `gone` for the ones taken off). Each book carries its folder under the library
+  folder, never a full path. `GET /katana-sync/v1/books/{id}/cover?w=` is the cover as a JPEG up to 600 px wide, made once
+  into `covers/phone/`, with an ETag. `GET .../books/{id}/pages` and `.../pages/{n}?w=` give a comic's or a DjVu book's
+  pages as pictures. `GET /api/v1/books/{id}/content` sends the book's file with Range and HEAD, so EPUB and PDF stream;
+  a file that can't be read answers with the reason in words (drive not connected, download never finished, locked,
+  empty) (`peer/library.rs`, `peer/api.rs`).
+- **Live changes:** `GET /katana-sync/v1/changes?since=&wait=` waits up to 30 s and answers as soon as a reading place
+  moved or the library changed. A page turn is a place, not a library change.
+- **Home and away:** `hello` lists this PC's addresses, `home` (the Wi-Fi's) and `tailscale` (100.64.0.0/10). A phone keeps
+  them all and uses whichever answers, so it switches to Tailscale by itself away from home.
+- **What's safe to know:** every route but `hello` and `pair` needs the token a phone got when it paired (kept here only
+  as its SHA-256). Books, covers and pages are looked up by their number in the library, never by a path a phone sends.
+  The server listens only while Sync on this Wi-Fi is on. `KATANA_PEER_BIND=127.0.0.1` and `KATANA_PEER_PORT` are for
+  test runs beside a real Desk.
+- **Tray and start with Windows** (`tray.rs`, Settings › Sync on this Wi-Fi): closing the window can leave Katana Desk in
+  the tray so a phone can still read from it, and it can start with Windows. One copy runs at a time.
 - Protocol 2 adds `notes`, `journal` and `dashboard` to the `features` that `/katana-sync/v1/hello` returns. A phone uses a
   route only when its feature is there.
 - Notes sync by uuid. `GET /katana-sync/v1/notes?since=` gives the cards (and the uuids removed since),
