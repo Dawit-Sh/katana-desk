@@ -226,6 +226,11 @@ its `synonyms` step makes the graph's index from Katana's English pack.
   as its SHA-256). Books, covers and pages are looked up by their number in the library, never by a path a phone sends.
   The server listens only while Sync on this Wi-Fi is on. `KATANA_PEER_BIND=127.0.0.1` and `KATANA_PEER_PORT` are for
   test runs beside a real Desk.
+- **Words from older phones** (`peer/words.rs`): `POST /katana-sync/v1/words` takes `removed` only from a phone that sends
+  `"protocol": 2` or later (Katana 1.4.0 on). Katana 1.3.x sends the desk's words in books it hasn't got as removed, so
+  from a phone without it every word stays; its new and changed words still land.
+- **A note's kind from a phone** is taken by id, else by name in any case (`question` is `q`), else left out: a phone's
+  mark is never refused for its kind, since kinds can be renamed or removed here.
 - **Tray and start with Windows** (`tray.rs`, Settings › Sync on this Wi-Fi): closing the window can leave Katana Desk in
   the tray so a phone can still read from it, and it can start with Windows. One copy runs at a time.
 - Protocol 2 adds `notes`, `journal` and `dashboard` to the `features` that `/katana-sync/v1/hello` returns. A phone uses a

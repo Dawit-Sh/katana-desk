@@ -14,9 +14,11 @@ What changed in each version of Katana Desk, newest first. The same notes come w
 - **A short setup** the first time you open it, with a How? guide for each step, and a sun / moon button in the title bar for light or dark.
 - **More files:** `.prc` books, `.cbt` and `.cb7` comics, and a plain `.zip` that holds one book.
 - **A book that won't open says why:** drive not connected, folder or file gone, download never finished, locked or empty.
-- Your library, reading places, highlights, bookmarks, My words and reading time come across to this version as they are. A phone on Katana 1.3 keeps syncing with it as before, and Katana 1.4.0 still syncs with an older Katana Desk.
-
 All of this is the work of [lykaiosx](https://github.com/lykaiosx). Thank you!
+
+**Your data:** your library, reading places, highlights, bookmarks, My words and reading time come across to this version as they are. Katana 1.4.0 on the phone still syncs with an older Katana Desk.
+
+**Words and older phones:** Katana 1.3 on a phone can delete words saved on this PC in books that phone doesn't have. This version doesn't let a phone on Katana 1.3 remove words here, so none are lost; a word you delete on such a phone comes back at its next sync. Update Katana on your phone to 1.4.0 too, and removing words works both ways again. If you keep Katana Desk 0.4 with a phone on Katana 1.3, words here can still be lost: update either app, and best both.
 
 ## 0.4.2 (2026-12-08)
 

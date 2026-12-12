@@ -131,7 +131,7 @@ That's all at home. **To read away from home** (at work, travelling, on mobile d
 
 To keep your books there with the window closed, turn on **Keep running in the tray** in Settings › Sync on this Wi-Fi, and **Start with Windows** so it's back after a restart.
 
-A phone still on Katana 1.3 keeps syncing places, marks, words and reading time with this version as before. It sees the whole library once it updates.
+A phone still on Katana 1.3 keeps syncing places, marks, new words and reading time with this version, and sees the whole library once it updates. It can't remove words here: Katana 1.3 can delete words saved on this PC in books the phone doesn't have, so this version keeps every word such a phone says it removed. Update Katana on the phone to 1.4.0, and removing words works both ways.
 
 ## Install
 
